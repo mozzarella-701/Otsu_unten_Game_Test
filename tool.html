@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>大津線 データ確認</title>
+<style>
+:root{--bg:#f3f5f4;--ink:#1d2b2a;--sub:#5d6d6b;--line:#c9d2d0;--keihan:#c4281c;--other:#98a3a1;--plat:#1f6fb2;--btn:#1d2b2a;--btnt:#f3f5f4}
+@media(prefers-color-scheme:dark){:root{--bg:#161d1c;--ink:#e8eeed;--sub:#97a6a4;--line:#334240;--keihan:#ff6b5c;--other:#6f7d7b;--plat:#5aa8e6;--btn:#e8eeed;--btnt:#161d1c}}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Hiragino Sans",sans-serif}
+h1{font-size:20px;margin:0 0 4px}
+p{margin:0 0 12px;color:var(--sub);max-width:60ch}
+button{font:inherit;padding:10px 18px;border:0;border-radius:6px;background:var(--btn);color:var(--btnt);margin:0 8px 12px 0}
+button:disabled{opacity:.4}
+#log{white-space:pre-wrap;font-size:14px;color:var(--sub);min-height:3em;margin:0 0 12px}
+canvas{display:block;width:100%;border:1px solid var(--line);border-radius:6px;margin-bottom:12px}
+table{border-collapse:collapse;width:100%;max-width:640px;font-size:14px}
+th,td{text-align:left;padding:4px 10px 4px 0;border-bottom:1px solid var(--line)}
+</style>
+</head>
+<body>
+<h1>大津線 データ確認</h1>
+<p>OpenStreetMapの線路・駅と、国土地理院の標高が取得できるかを確認します。出典:© OpenStreetMap contributors、国土地理院。</p>
+<button id="go">データを取得</button><button id="save" disabled>JSONを保存</button><button id="line" disabled>京津線をつなぐ</button><button id="lineNB" disabled>建物なしでつなぐ</button><button id="saveLine" disabled>路線JSONを保存</button>
+<div id="log"></div>
+<canvas id="prof" width="1000" height="300"></canvas>
+<canvas id="map" width="1000" height="680"></canvas>
+<table id="tbl"></table>
+<script>
+const BB=[34.98,135.79,35.03,135.88]; // 南,西,北,東
+const $=s=>document.querySelector(s);
+const log=m=>{$('#log').textContent+=m+'\n'};
+const isK=t=>/京阪|Keihan/i.test((t.operator||'')+(t['operator:en']||'')+(t.network||''));
+let out=null;
+
+const tiles={};
+function tile(z,x,y){
+  const k=z+'/'+x+'/'+y;
+  return tiles[k]??=new Promise((ok,ng)=>{
+    const i=new Image();i.crossOrigin='anonymous';
+    i.onload=()=>{const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');g.drawImage(i,0,0);ok(g.getImageData(0,0,256,256).data)};
+    i.onerror=()=>ng(new Error('標高タイルを取得できません '+k));
+    i.src='https://cyberjapandata.gsi.go.jp/xyz/dem_png/'+k+'.png';
+  });
+}
+async function elev(lat,lon){
+  const z=14,n=2**z,la=lat*Math.PI/180;
+  const fx=(lon+180)/360*n,fy=(1-Math.log(Math.tan(la)+1/Math.cos(la))/Math.PI)/2*n;
+  const x=Math.floor(fx),y=Math.floor(fy);
+  const d=await tile(z,x,y);
+  const px=Math.min(255,Math.floor((fx-x)*256)),py=Math.min(255,Math.floor((fy-y)*256));
+  const o=(py*256+px)*4;
+  let v=d[o]*65536+d[o+1]*256+d[o+2];
+  if(v===8388608)return null;
+  if(v>8388608)v-=16777216;
+  return Math.round(v)/100;
+}
+
+function draw(ways,sts){
+  const [s,w,n,e]=BB,kx=Math.cos((s+n)/2*Math.PI/180);
+  const dx=(e-w)*kx,dy=n-s,c=$('#map'),g=c.getContext('2d');
+  c.width=1000;c.height=Math.round(1000*dy/dx);
+  const sc=c.width/dx,P=p=>[(p[1]-w)*kx*sc,(n-p[0])*sc];
+  const css=getComputedStyle(document.documentElement);
+  const col=v=>css.getPropertyValue(v).trim();
+  g.clearRect(0,0,c.width,c.height);g.lineJoin='round';
+  const order=ways.slice().sort((a,b)=>isK(a.tags)-isK(b.tags));
+  for(const wy of order){
+    g.beginPath();wy.geom.forEach((p,i)=>{const q=P(p);i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1])});
+    if(wy.tags.railway==='platform'){g.strokeStyle=col('--plat');g.lineWidth=4}
+    else if(isK(wy.tags)){g.strokeStyle=col('--keihan');g.lineWidth=3}
+    else{g.strokeStyle=col('--other');g.lineWidth=1.2}
+    g.stroke();
+  }
+  g.font='15px sans-serif';g.fillStyle=col('--ink');
+  for(const st of sts){
+    if(!isK(st.tags))continue;
+    const q=P([st.lat,st.lon]);g.beginPath();g.arc(q[0],q[1],4,0,7);g.fill();
+    g.fillText(st.name,q[0]+7,q[1]-6);
+  }
+}
+
+function table(sts){
+  const t=$('#tbl');t.innerHTML='';
+  const h=t.insertRow();
+  ['駅名','事業者','標高(m)'].forEach(x=>{const c=document.createElement('th');c.textContent=x;h.appendChild(c)});
+  for(const st of sts){
+    const r=t.insertRow();
+    [st.name,st.tags.operator||'-',st.elev==null?'-':st.elev.toFixed(1)].forEach(x=>r.insertCell().textContent=x);
+  }
+}
+
+const EPS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+async function overpass(q,rounds=2){
+  let last='';
+  for(let k=0;k<rounds;k++)for(const u of EPS){
+    try{
+      log('  '+new URL(u).host+' に接続…');
+      const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),45000);
+      const r=await fetch(u,{method:'POST',body:'data='+encodeURIComponent(q),signal:ac.signal});
+      clearTimeout(tm);
+      if(r.ok)return await r.json();
+      last=new URL(u).host+' '+r.status;log('    → 失敗('+r.status+')');
+    }catch(err){last=new URL(u).host+' '+err.message;log('    → 失敗('+err.message+')')}
+    await new Promise(f=>setTimeout(f,1500));
+  }
+  throw new Error('Overpassが混み合っています('+last+')。数分後に再実行してください');
+}
+
+$('#go').onclick=async()=>{
+  $('#go').disabled=true;$('#save').disabled=true;$('#log').textContent='';
+  try{
+    const [s,w,n,e]=BB,bb=`(${s},${w},${n},${e})`;
+    const q=`[out:json][timeout:60];(way["railway"~"^(rail|tram|light_rail|subway|platform)$"]${bb};way["public_transport"="platform"]${bb};node["railway"~"^(station|halt|tram_stop)$"]${bb};);out geom;`;
+    log('OpenStreetMapから取得中…');
+    const els=(await overpass(q)).elements;
+    const ways=els.filter(x=>x.type==='way').map(x=>({id:x.id,nodes:x.nodes,tags:x.tags||{},geom:x.geometry.map(p=>[p.lat,p.lon])}));
+    const sts=els.filter(x=>x.type==='node').map(x=>({id:x.id,name:(x.tags||{}).name||'(名称なし)',tags:x.tags||{},lat:x.lat,lon:x.lon}));
+    log(`線路・ホーム ${ways.length}本(うち京阪 ${ways.filter(x=>isK(x.tags)).length})、駅 ${sts.length}か所(うち京阪 ${sts.filter(x=>isK(x.tags)).length})`);
+    for(const nm of ['御陵','びわ湖浜大津'])log(nm+':'+(sts.some(x=>x.name===nm)?'あり':'見つかりません'));
+    log('標高を取得中…');
+    for(const st of sts){try{st.elev=await elev(st.lat,st.lon)}catch(err){st.elev=null;if(!out)log(err.message)}out=1}
+    sts.sort((a,b)=>a.lon-b.lon);
+    draw(ways,sts);table(sts.filter(x=>isK(x.tags)||/御陵|浜大津/.test(x.name)));
+    out={bbox:BB,source:'© OpenStreetMap contributors / 国土地理院',ways,stations:sts};
+    $('#save').disabled=false;$('#line').disabled=false;$('#lineNB').disabled=false;log('完了');
+  }catch(err){out=null;log('エラー:'+err.message)}
+  $('#go').disabled=false;
+};
+
+const R=6371000,RAD=Math.PI/180;
+const hav=(a,b)=>Math.hypot((b[1]-a[1])*Math.cos(a[0]*RAD)*RAD*R,(b[0]-a[0])*RAD*R);
+const NAMES=['御陵','京阪山科','四宮','追分','大谷','上栄町','びわ湖浜大津'];
+let lineOut=null,noB=false;
+let BC={};try{BC=JSON.parse(localStorage.getItem('otsuB')||'{}')}catch(e){}
+
+
+// 京阪の線路+それにつながる事業者タグのない線路(車庫線など)
+function keihanWays(ways){
+  const rail=w=>/^(rail|tram|light_rail)$/.test(w.tags.railway)&&w.nodes;
+  const ids=new Set(),set=[],ns=new Set();
+  for(const w of ways)if(rail(w)&&isK(w.tags)){ids.add(w.id);set.push(w);w.nodes.forEach(n=>ns.add(n))}
+  for(let grow=true;grow;){
+    grow=false;
+    for(const w of ways){
+      if(ids.has(w.id)||!rail(w))continue;
+      if((w.tags.operator||w.tags['operator:en'])&&!isK(w.tags))continue;
+      if(w.nodes.some(n=>ns.has(n))){ids.add(w.id);set.push(w);w.nodes.forEach(n=>ns.add(n));grow=true}
+    }
+  }
+  return set;
+}
+function graphOf(ways){
+  const pos={},adj={};
+  for(const w of ways)w.nodes.forEach((id,i)=>{pos[id]=w.geom[i];adj[id]??=[]});
+  for(const w of ways)for(let i=1;i<w.nodes.length;i++){
+    const a=String(w.nodes[i-1]),b=String(w.nodes[i]),d=hav(w.geom[i-1],w.geom[i]);
+    adj[a].push([b,d]);adj[b].push([a,d]);
+  }
+  return {pos,adj};
+}
+function dijk(G,s0,t0){
+  const dist={[s0]:0},prev={},done=new Set();
+  for(;;){
+    let u=null,m=1e18;
+    for(const k in dist)if(!done.has(k)&&dist[k]<m){m=dist[k];u=k}
+    if(u===null||u===t0)break;
+    done.add(u);
+    for(const [v,d] of G.adj[u]){const nd=m+d;if(dist[v]===undefined||nd<dist[v]){dist[v]=nd;prev[v]=u}}
+  }
+  if(dist[t0]===undefined)return null;
+  const p=[t0];while(p[0]!==s0)p.unshift(prev[p[0]]);
+  return p;
+}
+
+// 上り経路: 実際の線路(OSM)だけをたどる。進行方向の左側の線路を優先(左側通行)。浜大津の端などで存在しない線路を作らない
+function buildUpRoute(c){
+  const {ways,XY,res,near,plats,stn,raw,o2}=c,n=res.length;
+  const Ed=[],ll={};
+  for(const w of ways)for(let i=1;i<w.nodes.length;i++){
+    ll[w.nodes[i-1]]=w.geom[i-1];ll[w.nodes[i]]=w.geom[i];
+    const A=XY(w.geom[i-1][0],w.geom[i-1][1]),B=XY(w.geom[i][0],w.geom[i][1]),dx=B[0]-A[0],dy=B[1]-A[1],l=Math.hypot(dx,dy);
+    if(l<0.2)continue;
+    Ed.push({a:String(w.nodes[i-1]),b:String(w.nodes[i]),A,B,l,tx:dx/l,ty:dy/l,L:false,R:false});
+  }
+  for(let i=0;i<Ed.length;i++){           // 各線路の左右に、並走する別の線路(2.6〜7m)があるか
+    const e=Ed[i],mx=(e.A[0]+e.B[0])/2,my=(e.A[1]+e.B[1])/2;
+    for(let j=0;j<Ed.length;j++){
+      if(i===j)continue;const f=Ed[j];
+      if(Math.abs(e.tx*f.tx+e.ty*f.ty)<0.93)continue;
+      const ex=f.B[0]-f.A[0],ey=f.B[1]-f.A[1],l2=ex*ex+ey*ey;
+      let u=((mx-f.A[0])*ex+(my-f.A[1])*ey)/l2;u=Math.max(0,Math.min(1,u));
+      const qx=f.A[0]+ex*u-mx,qy=f.A[1]+ey*u-my,d=Math.hypot(qx,qy);
+      if(d<2.6||d>7)continue;
+      if(-e.ty*qx+e.tx*qy>0)e.L=true;else e.R=true;
+    }
+  }
+  const adj={};Ed.forEach((e,k)=>{(adj[e.a]??=[]).push({v:e.b,k,fw:true});(adj[e.b]??=[]).push({v:e.a,k,fw:false})});
+  const pos={};Ed.forEach(e=>{pos[e.a]=e.A;pos[e.b]=e.B});
+  const near2=(p,r)=>Object.keys(pos).map(id=>({id,d:Math.hypot(pos[id][0]-p[0],pos[id][1]-p[1])})).filter(o=>o.d<=r).sort((a,b)=>a.d-b.d).slice(0,14).map(o=>o.id);
+  const sPt=[res[n-1].x,res[n-1].y],ePt=[res[0].x,res[0].y];
+  let S0=near2(sPt,40),T0=new Set(near2(ePt,40));
+  if(!S0.length||!T0.size)throw new Error('出発・到着の線路が見つかりません');
+  // 進行方向が約100°以上折れる所(折り返さないと通れない渡り線など)は通らない。左側の線路は優先(右側は2.5倍の重み)
+  const dirOf=(k,fw)=>fw?[Ed[k].tx,Ed[k].ty]:[-Ed[k].tx,-Ed[k].ty],endOf=(k,fw)=>fw?Ed[k].b:Ed[k].a,cost=q=>{const e=Ed[q.k];return e.l*((q.fw?e.L:e.R)?2.5:1)};
+  const dj=s0=>{
+    const dist={},prev={},done=new Set();
+    for(const q of adj[s0]||[]){const kk=q.k*2+(q.fw?1:0);dist[kk]=cost(q);prev[kk]=null}
+    for(;;){
+      let u=null,m=1e18;for(const k in dist)if(!done.has(k)&&dist[k]<m){m=dist[k];u=k}
+      if(u===null)return null;
+      const ui=+u,k=ui>>1,fw=(ui&1)===1,v=endOf(k,fw);
+      if(T0.has(v)){const st=[ui];let c=prev[ui];while(c!==null&&c!==undefined){st.unshift(c);c=prev[c]}
+        const nodes=[s0];st.forEach(x=>nodes.push(endOf(x>>1,(x&1)===1)));
+        let wr=0,tot=0;st.forEach(x=>{const e=Ed[x>>1];tot+=e.l;if((x&1)===1?e.L:e.R)wr+=e.l});
+        return {cost:m,path:nodes,wrong:tot?wr/tot:0,wrongLen:wr}}
+      done.add(u);
+      const d1=dirOf(k,fw);
+      for(const q of adj[v]||[]){
+        if(q.k===k)continue;
+        const d2=dirOf(q.k,q.fw);if(d1[0]*d2[0]+d1[1]*d2[1]<-0.17)continue;
+        const nk=q.k*2+(q.fw?1:0),nd=m+cost(q);
+        if(dist[nk]===undefined||nd<dist[nk]){dist[nk]=nd;prev[nk]=ui}
+      }
+    }
+  };
+  let best=null;for(const s0 of S0){const r=dj(s0);if(r&&(!best||r.cost<best.cost))best=r}
+  if(!best)throw new Error('上りの経路がつながりません');
+  let points,mode,wrong=best.wrong;
+  if(best.wrongLen<=350){   // 右側の線路を走る距離が350m以下(駅の端から渡り線まで)なら、実際の線路をそのままたどる
+    mode='実線路';
+    const rs=resample(best.path.map(id=>ll[id]),25,best.path.map(()=>false)),r=rs.res,m=r.length;
+    r.forEach(p=>{const xy=XY(p.lat,p.lon);p.x=xy[0];p.y=xy[1];const q=near(p.x,p.y);p.z=q[1];p.tun=res[q[4]].tun?1:0});
+    const zs=r.map((p,i)=>{let a=0,k=0;for(let j=Math.max(0,i-3);j<=Math.min(m-1,i+3);j++){a+=r[j].z;k++}return a/k});
+    points=r.map((p,i)=>{
+      const a=r[Math.max(0,i-2)],b=r[Math.min(m-1,i+2)],g=(zs[Math.min(m-1,i+2)]-zs[Math.max(0,i-2)])/((b.s-a.s)||1)*1000;
+      return {s:Math.round(p.s*10)/10,x:+p.x.toFixed(1),y:+p.y.toFixed(1),z:+zs[i].toFixed(1),grade:Math.round(g),r:i>=2&&i<m-2?radius(r[i-2],p,r[i+2]):null,tun:p.tun};
+    });
+  }else{
+    // 実際の線路をたどると右側走行になる場合: 下りの線路(A)の隣で実測した線路(B)の位置を使い、必ず左側の線路を走る。
+    // 隣の線路が見つからない区間(渡り線・駅の端)は、前後の位置の間をなめらかにつなぐ(端では本線Aに合わせる)
+    mode='隣線の実測位置';
+    const off=o2.map(v=>v);
+    for(let i=0;i<n;i++)if(off[i]==null){
+      let a=i,b=i;while(a>0&&off[a-1]==null)a--;while(b<n-1&&off[b+1]==null)b++;
+      const vL=a>0?off[a-1]:null,vR=b<n-1?off[b+1]:null,len=b-a+1;
+      for(let k=a;k<=b;k++){
+        let u;
+        if(vL!=null&&vR!=null)u=(k-a+1)/(len+1);else if(vL!=null)u=(k-a+1)/len;else u=(b-k+1)/len;
+        const e=u*u*(3-2*u);
+        off[k]=(vL!=null&&vR!=null)?vL+(vR-vL)*e:(vL!=null?vL*(1-e):vR*(1-e));   // 端(駅の先頭)で本線A(0)にそろえる
+      }
+      i=b;
+    }
+    const sm=off.map((_,i)=>{if(i===0||i===n-1)return off[i];let s=0,k=0;for(let j=i-1;j<=i+1;j++){s+=off[j];k++}return s/k});
+    const path=[];
+    for(let i=n-1;i>=0;i--){
+      const a=res[Math.max(0,i-1)],b=res[Math.min(n-1,i+1)];let tx=b.x-a.x,ty=b.y-a.y;const tl=Math.hypot(tx,ty)||1;tx/=tl;ty/=tl;
+      path.push({x:res[i].x+ty*sm[i],y:res[i].y-tx*sm[i],z:res[i].z,tun:res[i].tun?1:0});   // 右(下り向き)= (ty,-tx)
+    }
+    let acc=0;path.forEach((p,i)=>{if(i)acc+=Math.hypot(p.x-path[i-1].x,p.y-path[i-1].y);p.s=acc});
+    const m=path.length,zs=path.map((p,i)=>{let a=0,k=0;for(let j=Math.max(0,i-3);j<=Math.min(m-1,i+3);j++){a+=path[j].z;k++}return a/k});
+    points=path.map((p,i)=>{
+      const a=path[Math.max(0,i-2)],b=path[Math.min(m-1,i+2)],g=(zs[Math.min(m-1,i+2)]-zs[Math.max(0,i-2)])/((b.s-a.s)||1)*1000;
+      return {s:Math.round(p.s*10)/10,x:+p.x.toFixed(1),y:+p.y.toFixed(1),z:+zs[i].toFixed(1),grade:Math.round(g),r:i>=2&&i<m-2?radius(path[i-2],p,path[i+2]):null,tun:p.tun};
+    });
+  }
+  const m=points.length;
+  // 上り経路に沿った距離・左右の位置を求める
+  const proj=(x,y)=>{
+    let mm=1e9,k=0;for(let i=0;i<m;i++){const d=Math.hypot(points[i].x-x,points[i].y-y);if(d<mm){mm=d;k=i}}
+    let bd=mm,bs=points[k].s,lat=0;
+    for(const j of [k-1,k]){if(j<0||j+1>=m)continue;const A=points[j],B=points[j+1],ex=B.x-A.x,ey=B.y-A.y,l2=ex*ex+ey*ey||1,u=Math.max(0,Math.min(1,((x-A.x)*ex+(y-A.y)*ey)/l2)),d=Math.hypot(A.x+ex*u-x,A.y+ey*u-y);
+      if(d<=bd){bd=d;bs=A.s+u*(B.s-A.s);const l=Math.sqrt(l2);lat=(x-(A.x+ex*u))*(ey/l)-(y-(A.y+ey*u))*(ex/l)}}
+    return [bd,bs,lat];
+  };
+  const Lup=points[m-1].s,pl=plats.map(p=>{
+    const xy=p.pts.map(q=>[q[0],q[1]]),dense=[];
+    for(let i=0;i<xy.length-1;i++){const A=xy[i],B=xy[i+1],l=Math.hypot(B[0]-A[0],B[1]-A[1]),nn=Math.max(1,Math.ceil(l/2));for(let k=0;k<nn;k++)dense.push([A[0]+(B[0]-A[0])*k/nn,A[1]+(B[1]-A[1])*k/nn])}
+    dense.push(xy[xy.length-1]);
+    const pr=dense.map(q=>proj(q[0],q[1])),ok=pr.filter(v=>v[0]<=3.4);
+    if(ok.length<2)return null;
+    const ss=ok.map(v=>v[1]);return {a:Math.min(...ss),b:Math.max(...ss),side:ok.reduce((t,v)=>t+v[2],0)/ok.length>0?1:-1};
+  }).filter(Boolean);
+  const stations=stn.map(st=>{
+    const rw=raw.find(x=>x.name===st.name),xy=rw?XY(rw.lat,rw.lon):null,s0=xy?proj(xy[0],xy[1])[1]:Lup-st.s;
+    let bp=null,bm=1e9;for(const p of pl){const d=Math.abs((p.a+p.b)/2-s0);if(d<bm&&d<=150){bm=d;bp=p}}
+    const o={name:st.name,s:Math.round(s0)};
+    if(bp){let a=bp.a,b=bp.b;if(b-a<55){a=s0-35;b=s0+35}o.p0=Math.round(Math.max(0,a));o.p1=Math.round(Math.min(Lup,b));o.side=bp.side}
+    return o;
+  }).sort((a,b)=>a.s-b.s);
+  return {points,stations,length:Lup,mode,wrong};
+}
+
+function shortest(ways,sts){
+  const ok=keihanWays(ways);
+  const pos={},adj={};
+  for(const w of ok)w.nodes.forEach((id,i)=>{pos[id]=w.geom[i];adj[id]??=[]});
+  for(const w of ok)for(let i=1;i<w.nodes.length;i++){
+    const a=w.nodes[i-1],b=w.nodes[i],d=hav(w.geom[i-1],w.geom[i]);
+    const tn=w.tags.tunnel==='yes',tr=w.tags.railway==='tram';adj[a].push([String(b),d,tn,tr]);adj[b].push([String(a),d,tn,tr]);
+  }
+  const near=nm=>{
+    const s=sts.find(x=>x.name===nm);if(!s)throw new Error(nm+'が見つかりません');
+    let best,bd=1e18;for(const id in pos){const d=hav([s.lat,s.lon],pos[id]);if(d<bd){bd=d;best=id}}
+    return best;
+  };
+  const s0=near('御陵'),t0=near('びわ湖浜大津');
+  const dist={[s0]:0},prev={},pt={},ptr={},done=new Set();
+  for(;;){
+    let u=null,m=1e18;
+    for(const k in dist)if(!done.has(k)&&dist[k]<m){m=dist[k];u=k}
+    if(u===null||u===t0)break;
+    done.add(u);
+    for(const [v,d,tn] of adj[u]){const nd=m+d;if(dist[v]===undefined||nd<dist[v]){dist[v]=nd;prev[v]=u;pt[v]=tn}}
+  }
+  if(dist[t0]===undefined)throw new Error('御陵とびわ湖浜大津の線路がつながりません(京阪の線路が途切れています)');
+  const p=[t0];while(p[0]!==s0)p.unshift(prev[p[0]]);
+  return {pts:p.map(id=>pos[id]),tun:p.map((id,i)=>i>0&&!!pt[id]),ids:p,ways:ok};
+}
+
+function resample(pts,step,tun){
+  const c=[0];for(let i=1;i<pts.length;i++)c.push(c[i-1]+hav(pts[i-1],pts[i]));
+  const L=c[c.length-1],res=[];let j=1;
+  for(let s=0;s<=L;s+=step){
+    while(j<pts.length-1&&c[j]<s)j++;
+    const f=(s-c[j-1])/((c[j]-c[j-1])||1);
+    res.push({s,lat:pts[j-1][0]+(pts[j][0]-pts[j-1][0])*f,lon:pts[j-1][1]+(pts[j][1]-pts[j-1][1])*f,tun:!!tun[j]});
+  }
+  return {res,L};
+}
+
+function radius(a,b,c){
+  const ab=Math.hypot(b.x-a.x,b.y-a.y),bc=Math.hypot(c.x-b.x,c.y-b.y),ca=Math.hypot(a.x-c.x,a.y-c.y);
+  const cr=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+  if(Math.abs(cr)<1e-6)return null;
+  const r=ab*bc*ca/(2*Math.abs(cr));
+  return r>2000?null:Math.round(r)*Math.sign(cr);
+}
+
+function drawProfile(res,stn){
+  const c=$('#prof'),g=c.getContext('2d'),css=getComputedStyle(document.documentElement);
+  const col=v=>css.getPropertyValue(v).trim();
+  const W=c.width,H=c.height,pl=50,pr=70,pt=30,pb=60;
+  const zs=res.map(p=>p.z),zmin=Math.floor(Math.min(...zs)/10)*10,zmax=Math.ceil(Math.max(...zs)/10)*10;
+  const L=res[res.length-1].s,X=s=>pl+s/L*(W-pl-pr),Y=z=>H-pb-(z-zmin)/(zmax-zmin)*(H-pt-pb);
+  g.clearRect(0,0,W,H);g.font='14px sans-serif';g.fillStyle=col('--sub');g.strokeStyle=col('--line');g.lineWidth=1;
+  for(let z=zmin;z<=zmax;z+=20){g.beginPath();g.moveTo(pl,Y(z));g.lineTo(W-pr,Y(z));g.stroke();g.fillText(z+'m',4,Y(z)+4)}
+  g.beginPath();res.forEach((p,i)=>i?g.lineTo(X(p.s),Y(p.z)):g.moveTo(X(p.s),Y(p.z)));
+  g.strokeStyle=col('--keihan');g.lineWidth=3;g.stroke();
+  g.fillStyle=col('--ink');g.lineWidth=1;
+  stn.forEach((st,i)=>{
+    g.save();g.translate(X(st.s),H-pb+14);g.rotate(Math.PI/5);g.fillText(st.name,0,0);g.restore();
+    g.beginPath();g.arc(X(st.s),Y(st.z),4,0,7);g.fill();
+  });
+}
+
+$('#line').onclick=async()=>{
+  try{
+    $('#line').disabled=true;$('#lineNB').disabled=true;
+    const rt=shortest(out.ways,out.stations);const {res,L}=resample(rt.pts,25,rt.tun);
+    log(`京津線(御陵→びわ湖浜大津):${(L/1000).toFixed(2)} km、${res.length}点`);
+    log('標高を取得中…');
+    let last=0;
+    for(const p of res){const z=await elev(p.lat,p.lon);p.z0=z==null?last:z;last=p.z0}
+    const n=res.length;
+    // トンネル区間は地表の標高が使えないので、両端から直線補間
+    res.forEach((p,i)=>{
+      if(!p.tun)return;
+      let a=i-1;while(a>=0&&res[a].tun)a--;
+      let b=i+1;while(b<n&&res[b].tun)b++;
+      const A=res[Math.max(a,0)],B=res[Math.min(b,n-1)];
+      p.z0=a<0?B.z0:b>=n?A.z0:A.z0+(B.z0-A.z0)*(p.s-A.s)/((B.s-A.s)||1);
+    });
+    log('トンネル区間(OSMの登録)約'+res.filter(p=>p.tun).length*25+'m');
+    // 山越えなどで地表標高が跳ねる所を中央値で均す(前後約300m)
+    const zm=res.map((p,i)=>{const w=[];for(let j=Math.max(0,i-12);j<=Math.min(n-1,i+12);j++)w.push(res[j].z0);w.sort((x,y)=>x-y);return w[w.length>>1]});
+    res.forEach((p,i)=>{p.z0=zm[i]});
+    res.forEach((p,i)=>{let a=0,k=0;for(let j=Math.max(0,i-2);j<=Math.min(n-1,i+2);j++){a+=res[j].z0;k++}p.z=a/k});
+    const lat0=res[0].lat,lon0=res[0].lon;
+    res.forEach(p=>{p.x=(p.lon-lon0)*Math.cos(lat0*RAD)*RAD*R;p.y=(p.lat-lat0)*RAD*R});
+    res.forEach((p,i)=>{
+      const a=res[Math.max(0,i-2)],b=res[Math.min(n-1,i+2)];
+      p.g=(b.z-a.z)/((b.s-a.s)||1)*1000;
+      p.r=i>=2&&i<n-2?radius(res[i-2],p,res[i+2]):null;
+    });
+    const stn=[];
+    for(const nm of NAMES){
+      const st=out.stations.find(x=>x.name===nm);
+      if(!st){log(nm+':駅データなし(線上に置けません)');continue}
+      let bi=0,bd=1e18;res.forEach((p,i)=>{const d=hav([st.lat,st.lon],[p.lat,p.lon]);if(d<bd){bd=d;bi=i}});
+      stn.push({name:nm,s:Math.round(res[bi].s),z:+res[bi].z.toFixed(1),offset:Math.round(bd)});
+      if(bd>100)log(nm+'が線路から'+Math.round(bd)+'m離れています(要確認)');
+    }
+    drawProfile(res,stn);
+    const gm=res.reduce((m,p)=>Math.abs(p.g)>Math.abs(m)?p.g:m,0),rm=res.filter(p=>p.r).reduce((m,p)=>Math.min(m,Math.abs(p.r)),1e9);
+    log('最大勾配 約'+Math.abs(gm).toFixed(0)+'‰、最小曲線半径 約'+(rm<1e9?rm+'m':'なし'));
+    stn.forEach(s=>log(`  ${s.name} ${(s.s/1000).toFixed(2)}km ${s.z}m`));
+    // 複線区間:選んだ線路の隣(2.6〜7m)に並走する線路があれば、横位置(右が正)を記録
+    const XY=(la,lo)=>[(lo-lon0)*Math.cos(lat0*RAD)*RAD*R,(la-lat0)*RAD*R];
+    const ps=new Set(rt.ids),E=[],EI=[],used=new Set();
+    for(const w of rt.ways)for(let i=1;i<w.nodes.length;i++){
+      if(ps.has(String(w.nodes[i-1]))&&ps.has(String(w.nodes[i])))continue;
+      EI.push([w,i]);E.push([XY(w.geom[i-1][0],w.geom[i-1][1]),XY(w.geom[i][0],w.geom[i][1]),E.length]);
+    }
+    const o2=res.map((p,i)=>{
+      const a=res[Math.max(0,i-1)],b=res[Math.min(n-1,i+1)];
+      let tx=b.x-a.x,ty=b.y-a.y;const tl=Math.hypot(tx,ty)||1;tx/=tl;ty/=tl;
+      const rx=ty,ry=-tx;let best=null,bd=1e9,bk=-1;
+      for(const [A,B,k] of E){
+        const ex=B[0]-A[0],ey=B[1]-A[1],l2=ex*ex+ey*ey||1;
+        let u=((p.x-A[0])*ex+(p.y-A[1])*ey)/l2;u=Math.max(0,Math.min(1,u));
+        const qx=A[0]+ex*u-p.x,qy=A[1]+ey*u-p.y,d=Math.hypot(qx,qy);
+        if(d<2.6||d>7||d>=bd)continue;
+        if(Math.abs((ex*tx+ey*ty)/Math.sqrt(l2))<0.93)continue;
+        bd=d;bk=k;best=(qx*rx+qy*ry)>0?d:-d;
+      }
+      if(best!=null)used.add(bk);
+      return best;
+    });
+    for(let i=0;i<n;i++)if(o2[i]==null){
+      let a=i-1;while(a>=0&&o2[a]==null)a--;
+      let b=i+1;while(b<n&&o2[b]==null)b++;
+      if(a>=0&&b<n&&b-a<=5)o2[i]=o2[a]+(o2[b]-o2[a])*(i-a)/(b-a);
+    }
+    {const runs=[];let a=-1;for(let i=0;i<=n;i++){const nul=i<n&&o2[i]==null;if(nul&&a<0)a=i;if(!nul&&a>=0){runs.push((res[a].s/1000).toFixed(2)+'〜'+(res[i-1].s/1000).toFixed(2)+'km');a=-1}}
+     log('隣の線路が見つからない区間: '+(runs.length?runs.join('、'):'なし'))}
+    log('複線区間(隣の線路が見つかった範囲)約'+o2.filter(v=>v!=null).length*25+'m(右側 '+o2.filter(v=>v>0).length*25+'m / 左側 '+o2.filter(v=>v<0).length*25+'m)');
+    // ---- 主線・隣の線以外の線路(分岐・渡り線・車庫線)とホームを抜き出す ----
+    const near=(x,y)=>{
+      let m=1e9,k=0;
+      for(let i=0;i<n;i++){const d=Math.hypot(res[i].x-x,res[i].y-y);if(d<m){m=d;k=i}}
+      let bd=m,bs=res[k].s,lat=0;
+      for(const j of [k-1,k]){
+        if(j<0||j+1>=n)continue;
+        const A=res[j],B=res[j+1],ex=B.x-A.x,ey=B.y-A.y,l2=ex*ex+ey*ey||1,u=Math.max(0,Math.min(1,((x-A.x)*ex+(y-A.y)*ey)/l2));
+        const d=Math.hypot(A.x+ex*u-x,A.y+ey*u-y);
+        if(d<=bd){bd=d;bs=A.s+u*(B.s-A.s);const l=Math.sqrt(l2),tx=ex/l,ty=ey/l;lat=(x-(A.x+ex*u))*ty-(y-(A.y+ey*u))*tx}
+      }
+      return [bd,res[k].z,bs,lat,k]; // lat:主線から見て右が正 / k:最も近い主線の点の番号
+    };
+    const EIdx=new Map();EI.forEach(([w,i],k)=>EIdx.set(w.id+':'+i,k));
+    const tracks=[];
+    for(const w of rt.ways){
+      let cur=[];
+      const flush=()=>{if(cur.length>=2)tracks.push({svc:w.tags.service||'',tun:w.tags.tunnel==='yes'?1:0,pts:cur});cur=[]};
+      for(let i=1;i<w.nodes.length;i++){
+        const k=EIdx.get(w.id+':'+i);
+        const A=XY(w.geom[i-1][0],w.geom[i-1][1]),B=XY(w.geom[i][0],w.geom[i][1]);
+        const pa=near(A[0],A[1]),pb=near(B[0],B[1]);
+        if(k!==undefined&&!used.has(k)&&Math.min(pa[0],pb[0])<=160){
+          if(!cur.length)cur.push([+A[0].toFixed(1),+A[1].toFixed(1),+pa[1].toFixed(1)]);
+          cur.push([+B[0].toFixed(1),+B[1].toFixed(1),+pb[1].toFixed(1)]);
+        }else flush();
+      }
+      flush();
+    }
+    const plats=[];
+    for(const w of out.ways){
+      if(!(w.tags.railway==='platform'||(w.tags.public_transport==='platform'&&!w.tags.bus)))continue;
+      const xy=w.geom.map(g=>XY(g[0],g[1])),nr=xy.map(q=>near(q[0],q[1]));
+      if(Math.min(...nr.map(v=>v[0]))>12)continue;
+      const g0=w.geom[0],g1=w.geom[w.geom.length-1];
+      const closed=w.geom.length>3&&g0[0]===g1[0]&&g0[1]===g1[1];
+      const dense=[];
+      for(let i=0;i<xy.length-1;i++){
+        const A=xy[i],B=xy[i+1],l=Math.hypot(B[0]-A[0],B[1]-A[1]),nn=Math.max(1,Math.ceil(l/2));
+        for(let k=0;k<nn;k++)dense.push([A[0]+(B[0]-A[0])*k/nn,A[1]+(B[1]-A[1])*k/nn]);
+      }
+      dense.push(xy[xy.length-1]);
+      const dn=dense.map(q=>near(q[0],q[1]));
+      let ss=dn.filter(v=>v[0]<=3.4).map(v=>v[2]);
+      if(ss.length<2)ss=dn.filter(v=>v[0]<=5).map(v=>v[2]);
+      const ls=dn.filter(v=>v[0]<=3.4).map(v=>v[3]),side=ls.length?(ls.reduce((a,b)=>a+b,0)/ls.length>0?1:-1):0;
+      plats.push({pts:xy.map((q,k)=>[+q[0].toFixed(1),+q[1].toFixed(1),+nr[k][1].toFixed(1)]),closed,side,ext:ss.length>=2?[Math.min(...ss),Math.max(...ss)]:null});
+    }
+    for(const st of stn){
+      let bp=null,bm=1e9;
+      for(const p of plats){if(!p.ext)continue;const d=Math.abs((p.ext[0]+p.ext[1])/2-st.s);if(d<bm&&d<=150){bm=d;bp=p}}
+      if(bp){
+        let a=bp.ext[0],b=bp.ext[1];
+        const raw=Math.round(b-a);
+        if(b-a<55){a=st.s-35;b=st.s+35}
+        st.p0=Math.round(Math.max(0,a));st.p1=Math.round(Math.min(res[n-1].s,b));st.side=bp.side;
+        log('  ホーム '+st.name+' '+st.p0+'〜'+st.p1+'m'+(raw<55?'(取得できた長さ'+raw+'mが短いので、駅の位置を中心に補正)':''));
+      }
+    }
+    log('ホーム '+plats.length+'本、分岐・車庫線などの線路 '+tracks.length+'本');
+    // ---- 四宮車庫:入庫・出庫の行路(四宮駅のホームから車庫の行き止まり線まで) ----
+    const routes=[];
+    try{
+      const G=graphOf(rt.ways),shRaw=out.stations.find(x=>x.name==='四宮'),sh=stn.find(x=>x.name==='四宮');
+      if(shRaw&&sh){
+        const tg=sh.p1!=null?sh.p1-2:sh.s,q=res.reduce((b,p)=>Math.abs(p.s-tg)<Math.abs(b.s-tg)?p:b,res[0]);
+        let s0=null,bd=1e9;
+        for(const id in G.pos){const xy=XY(G.pos[id][0],G.pos[id][1]),d=Math.hypot(xy[0]-q.x,xy[1]-q.y);if(d<bd){bd=d;s0=id}}
+        const sx=XY(shRaw.lat,shRaw.lon),ends=[];
+        for(const id in G.adj){
+          if(G.adj[id].length!==1||ps.has(id))continue;
+          const xy=XY(G.pos[id][0],G.pos[id][1]),d=Math.hypot(xy[0]-sx[0],xy[1]-sx[1]);
+          if(d<=400)ends.push({id,d});
+        }
+        ends.sort((a,b)=>a.d-b.d);
+        log('四宮付近の行き止まり線 '+ends.length+'か所');
+        const xyN=id=>XY(G.pos[id][0],G.pos[id][1]);
+        const mkPts=ids=>{
+          const rs=resample(ids.map(id=>G.pos[id]),5,ids.map(()=>false)),r=rs.res,m=r.length;
+          if(m<3||rs.L<12)return null;
+          r.forEach(p=>{const xy=XY(p.lat,p.lon);p.x=xy[0];p.y=xy[1];p.z=near(p.x,p.y)[1]});
+          const zs=r.map((p,i)=>{let a=0,c=0;for(let j=Math.max(0,i-3);j<=Math.min(m-1,i+3);j++){a+=r[j].z;c++}return a/c});
+          return r.map((p,i)=>{
+            const a=r[Math.max(0,i-2)],b=r[Math.min(m-1,i+2)];
+            const g=(zs[Math.min(m-1,i+2)]-zs[Math.max(0,i-2)])/((b.s-a.s)||1)*1000;
+            return {s:+p.s.toFixed(1),x:+p.x.toFixed(1),y:+p.y.toFixed(1),z:+zs[i].toFixed(1),grade:Math.round(g),r:i>=2&&i<m-2?radius(r[i-2],p,r[i+2]):null};
+          });
+        };
+        // 分岐点で進行方向が逆向きになる所(約100°以上の折れ)は、そのまま曲がれない。
+        // 分岐点の先へ約70m引き上げて停まり、折り返してから分岐へ入る(区間を分ける)
+        const splitLegs=path=>{
+          const legs=[];let cur=path.slice();
+          for(let guard=0;guard<3;guard++){
+            const P=cur.map(xyN);let cut=-1;
+            for(let j=1;j<cur.length-1;j++){
+              const ax=P[j][0]-P[j-1][0],ay=P[j][1]-P[j-1][1],bx=P[j+1][0]-P[j][0],by=P[j+1][1]-P[j][1];
+              const la=Math.hypot(ax,ay),lb=Math.hypot(bx,by);
+              if(la<0.3||lb<0.3)continue;
+              if((ax*bx+ay*by)/(la*lb)<-0.17&&G.adj[cur[j]].length>=3){cut=j;break}
+            }
+            if(cut<0)break;
+            const J=cur[cut],dx=P[cut][0]-P[cut-1][0],dy=P[cut][1]-P[cut-1][1],dl=Math.hypot(dx,dy)||1;
+            let best=null,bc=-2;
+            for(const [v] of G.adj[J]){
+              if(v===cur[cut-1]||v===cur[cut+1])continue;
+              const q=xyN(v),ex=q[0]-P[cut][0],ey=q[1]-P[cut][1],c=(dx*ex+dy*ey)/(dl*(Math.hypot(ex,ey)||1));
+              if(c>bc){bc=c;best=v}
+            }
+            if(best==null||bc<0.3)break;
+            const chain=[best];let len=hav(G.pos[J],G.pos[best]),pv=J,cv=best;
+            while(len<70){
+              const nb=G.adj[cv].filter(([v])=>v!==pv);
+              if(!nb.length)break;
+              let pick=nb[0];
+              if(nb.length>1){
+                const a0=xyN(pv),a1=xyN(cv);let bb=-9;
+                for(const n of nb){const q=xyN(n[0]),c=(a1[0]-a0[0])*(q[0]-a1[0])+(a1[1]-a0[1])*(q[1]-a1[1]);if(c>bb){bb=c;pick=n}}
+              }
+              chain.push(pick[0]);len+=pick[1];pv=cv;cv=pick[0];
+            }
+            legs.push(cur.slice(0,cut+1).concat(chain));
+            cur=chain.slice().reverse().concat(cur.slice(cut));
+          }
+          legs.push(cur);
+          return legs;
+        };
+        let k=0;const chosen=[];
+        for(const e of ends){
+          if(k>=3)break;
+          const ex=xyN(e.id);if(chosen.some(c=>Math.hypot(c[0]-ex[0],c[1]-ex[1])<25))continue;
+          const path=dijk(G,s0,e.id);if(!path||path.length<2)continue;
+          const legPts=splitLegs(path).map(mkPts);
+          if(legPts.some(x=>!x))continue;
+          k++;chosen.push(ex);
+          log('  車庫行路'+k+':'+legPts.length+'区間(折返し'+(legPts.length-1)+'回)、全長約'+legPts.reduce((a,p)=>a+p[p.length-1].s,0).toFixed(0)+'m');
+          log('    各区間 '+legPts.map(p=>Math.round(p[p.length-1].s)+'m').join(' / '));
+          routes.push({id:'sh'+k,name:'四宮車庫 '+k+'番線方面',step:5,vmax:25,fromName:'四宮駅',toName:'車庫'+k,legs:legPts});
+        }
+        log('車庫行路 '+routes.length+'本');
+      }
+    }catch(err){log('車庫行路を作れませんでした:'+err.message)}
+    let upRoute=null;
+    try{
+      upRoute=buildUpRoute({ways:rt.ways,XY,res,near,plats,stn,raw:out.stations,o2});
+      log('上り経路['+upRoute.mode+'] 右側の線路を走る割合 '+Math.round(upRoute.wrong*100)+'% / 全長'+(upRoute.length/1000).toFixed(2)+'km、駅 '+upRoute.stations.map(x=>x.name+(x.p0!=null?'('+x.p0+'〜'+x.p1+'m)':'')).join(' / '));
+    }catch(err){log('上り経路を作れませんでした(従来の方式で走ります): '+err.message)}
+    log('周辺の地形を取得中…');
+    const OFFS=[];for(let o=-600;o<=600;o+=40)OFFS.push(o);
+    const TS=50,terr=[];
+    for(let s=0;s<=L;s+=TS){
+      const i=Math.min(n-1,Math.round(s/25)),a=res[Math.max(0,i-1)],b=res[Math.min(n-1,i+1)];
+      let tx=b.x-a.x,ty=b.y-a.y;const tl=Math.hypot(tx,ty)||1;tx/=tl;ty/=tl;
+      const rx=ty,ry=-tx,row=[];let prev=res[i].z;
+      for(const o of OFFS){
+        const X=res[i].x+rx*o,Y=res[i].y+ry*o;
+        const z=await elev(lat0+Y/(RAD*R),lon0+X/(RAD*R*Math.cos(lat0*RAD)));
+        prev=z==null?prev:z;row.push(+prev.toFixed(1));
+      }
+      terr.push(row);
+    }
+    log('周辺の建物を取得中…');
+    const seen=new Set(),bs=[],CH=30;
+    const getB=async(a,b,rounds)=>{
+      let s0=1e9,s1=-1e9,w0=1e9,w1=-1e9;
+      for(let i=a;i<Math.min(n,b+1);i++){const q=res[i];s0=Math.min(s0,q.lat);s1=Math.max(s1,q.lat);w0=Math.min(w0,q.lon);w1=Math.max(w1,q.lon)}
+      const m=0.0013,bb=[s0-m,w0-m*1.2,s1+m,w1+m*1.2].map(v=>v.toFixed(5));
+      const r=await overpass(`[out:json][timeout:25];way["building"](${bb.join(',')});out geom;`,rounds);
+      return r.elements.filter(e=>e.geometry&&e.geometry.length>=4).map(e=>({id:e.id,geometry:e.geometry,tags:{height:(e.tags||{}).height,'building:levels':(e.tags||{})['building:levels']}}));
+    };
+    for(let a=0,k=0;a<n&&!noB;a+=CH,k++){
+      log('  建物 '+(k+1)+'/'+Math.ceil(n/CH));
+      let list=BC[k];
+      if(list)log('    (前回取得済み)');
+      else{
+        list=[];let ok=true;
+        try{list=await getB(a,a+CH,1)}
+        catch(err){
+          log('  混んでいるので細かく分けて再取得します');list=[];
+          for(let c=a;c<Math.min(n,a+CH);c+=10){try{list.push(...await getB(c,c+10,2))}catch(e2){ok=false;log('  一部の建物は取得できませんでした')}}
+        }
+        if(ok){BC[k]=list;try{localStorage.setItem('otsuB',JSON.stringify(BC))}catch(e){}}
+      }
+      for(const e of list)if(!seen.has(e.id)){seen.add(e.id);bs.push(e)}
+    }
+    const blds=[];
+    for(const e of bs){
+      const g=e.geometry.slice(0,-1),p=[];
+      if(!res.some(q=>hav([q.lat,q.lon],[g[0].lat,g[0].lon])<130))continue;
+      for(const q of g)p.push(+((q.lon-lon0)*Math.cos(lat0*RAD)*RAD*R).toFixed(1),+((q.lat-lat0)*RAD*R).toFixed(1));
+      const t=e.tags||{},lv=parseFloat(t['building:levels']),hh=parseFloat(t.height);
+      const h=hh>0?hh:lv>0?lv*3.2:7;
+      const z=await elev(g[0].lat,g[0].lon);
+      blds.push({p,h:+Math.min(h,80).toFixed(1),z:z==null?res[0].z:+z.toFixed(1)});
+    }
+    log('地形 '+terr.length+'行、建物 '+blds.length+'棟');
+    lineOut={line:'京津線',direction:'御陵→びわ湖浜大津',step:25,length:Math.round(L),source:out.source,
+      points:res.map((p,i)=>({o2:o2[i]==null?null:+o2[i].toFixed(1),s:Math.round(p.s),lat:+p.lat.toFixed(6),lon:+p.lon.toFixed(6),z:+p.z.toFixed(1),grade:Math.round(p.g),r:p.r,tun:p.tun?1:0})),stations:stn,terrain:{ds:TS,offs:OFFS,z:terr},buildings:blds,tracks,routes,upRoute,platforms:plats.map(p=>({pts:p.pts,closed:p.closed}))};
+    $('#saveLine').disabled=false;
+  }catch(err){log('エラー:'+err.message)}
+  $('#line').disabled=false;$('#lineNB').disabled=false;noB=false;
+};
+$('#lineNB').onclick=()=>{noB=true;log('建物は取得せずに進めます');$('#line').click()};
+$('#saveLine').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(lineOut)],{type:'application/json'}));
+  a.download='keishin-line.json';a.click();
+};
+
+$('#save').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));
+  a.download='otsu-osm-raw.json';a.click();
+};
+</script>
+</body>
+</html>

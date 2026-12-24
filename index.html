@@ -71,6 +71,7 @@ canvas{display:block}
 #pz{position:absolute;left:1.7%;top:7.3vh;width:10.3%;pointer-events:auto;border:.5vh solid #000;border-radius:0;background:transparent;color:#fff;font-family:"Dela Gothic One","Hiragino Maru Gothic ProN",sans-serif;font-weight:900;font-size:min(3.4vh,1.8vw);-webkit-text-stroke:.3vh #000;paint-order:stroke fill;padding:.3vh 0;height:5.6vh;line-height:1;text-align:center}
 .tm-tt{position:relative;height:3.7vh}
 .tt{position:absolute;top:0;font-style:normal;font-size:1.25vh;line-height:1.15;white-space:nowrap;transform:translateX(-50%);color:#5fe8ff;text-align:center}
+.tt .dsh{margin:0 .3vh;color:#cfe}
 .tt.p{color:#ff6ee0}.tt sup{font-size:.85vh}
 #msg{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);max-width:88%;text-align:center;font-size:2.8vh;line-height:1.6;text-shadow:0 1px 6px #000;pointer-events:auto}
 #msg button{font:inherit;font-size:2.4vh;margin:1.4vh 1vh 0;padding:1.2vh 3vh;border:0;border-radius:8px;background:#e4ecea;color:#10201e}
@@ -84,7 +85,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:モニター・ボタン修正 12/25</div>
+  <div id="ver">版:出庫情報ボタンを戻す 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -1182,7 +1183,14 @@ const formSvg=ids=>{
 };
 const tc={};
 const setT=(id,v)=>{if(tc[id]!==v){tc[id]=v;$('#'+id).textContent=v}};
-const tpos=x=>Math.round(Math.min(96,Math.max(4,x/Math.max(1,L)*100)));
+// モニターの駅の並びは、駅を等間隔に置く(近い駅の文字が重ならない)。列車の位置は、駅と駅のあいだを距離の割合で動く
+const tX=i=>stns.length>1?7+i*86/(stns.length-1):50;
+const tposS=s=>{
+  if(stns.length<2)return 50;
+  if(s<=stns[0].tgt)return tX(0);
+  for(let j=0;j<stns.length-1;j++){const a=stns[j].tgt,b=stns[j+1].tgt;if(s<=b)return tX(j)+(tX(j+1)-tX(j))*Math.max(0,Math.min(1,(s-a)/Math.max(1,b-a)))}
+  return tX(stns.length-1);
+};
 const sn=n=>n==='京阪山科'?'山科':n==='びわ湖浜大津'?'浜大津':n;
 const dn=x=>sn(x.name)+(x.plat||'');   // バー用(番線つき)
 const tn=x=>sn(x.name).replace(/^四宮[駅①-⑤]?$/,'四宮');   // 表用(四宮に統一)   // 表示用(四宮②など番線つき)
@@ -1214,21 +1222,30 @@ function applyRun(run,g){
     x.dep=r[2]!=null?tsec(r[2]):null;x.arrShown=r[1]!=null;
     x.arr=r[1]!=null?tsec(r[1]):(x.dep!=null?x.dep-DW:null);
   });
+  stns.forEach((x,i)=>{   // 途中の四宮は到着・発車の両方を持つ。到着が無ければ、基本の停車時間(御陵行1分/浜大津行30秒)で決める
+    if(i>0&&i<stns.length-1&&sn(x.name)==='四宮'&&x.dep!=null&&!x.arrShown){x.arr=x.dep-(run.dir==='up'?60:30);x.arrShown=true}
+  });
   const f=stns[0];clock0=(f.dep!=null?f.dep:(f.arr||clock0))-15;st.t=0;
 }
 function buildTims(){
   const g=legList[legNo]||{},run=g.run;
-  const names=stns.map((x,i)=>`<em style="left:${tpos(x.tgt)}%;top:${i%2?'2.9vh':'0'}">${tn(x)}</em>`).join('');
+  const names=stns.map((x,i)=>`<em style="left:${tX(i)}%;top:${i%2?'2.9vh':'0'}">${tn(x)}</em>`).join('');
   const mm=sec=>pad2(Math.floor(sec/60)%60)+(sec%60?`<sup>${pad2(sec%60)}</sup>`:'');
   const hm=sec=>Math.floor(sec/3600)%24+':'+pad2(Math.floor(sec/60)%60);
+  // スタフ(時刻)は時刻データと同じ: 始発駅=発車、終点=到着のみ、四宮(途中)=到着と発車の両方、そのほか=発車のみ
   const times=stns.map((x,i)=>{
-    const tt=x.dep!=null?x.dep:x.arr;if(tt==null)return '';
-    const end=i===0||i===stns.length-1;
-    return `<b class="tt" id="tt${i}" style="left:${tpos(x.tgt)}%">${x.arrShown&&!end?mm(x.arr)+'<br>':''}${end?hm(tt):mm(tt)}</b>`;
+    const first=i===0,last=i===stns.length-1,ar=x.arr!=null?x.arr:x.dep,dp=x.dep!=null?x.dep:x.arr;
+    if(ar==null&&dp==null)return '';
+    let h;
+    if(first)h=hm(dp);
+    else if(last)h=hm(ar);
+    else if(tn(x)==='四宮'&&x.arrShown)h=mm(ar)+'<span class="dsh">―</span>'+mm(dp);   // 四宮は到着と発車を横並び
+    else h=mm(dp);
+    return `<b class="tt" id="tt${i}" style="left:${tX(i)}%">${h}</b>`;
   }).join('');
   $('#scr2').innerHTML='<div class="th"><span>時刻</span><b id="tC"></b></div><div class="th"><span>列番</span><b id="tN"></b></div><div class="th"><span>行先</span><b id="tD"></b></div><div class="th"><span>区間</span><b id="tS"></b></div>'
    +formSvg(run&&run.set)+`<div class="tm-st"><i></i>${names}<u id="tU"></u></div><div class="tm-tt">${times}</div>`
-   +'<div class="tm-bt">'+['運転情報','列番設定','時計設定','冷暖設定','案内設定','地点設定'].map(x=>`<span>${x}</span>`).join('')+'</div>';
+   +'<div class="tm-bt">'+['出庫情報','列番設定','時計設定','冷暖設定','案内設定','地点設定'].map(x=>`<span>${x}</span>`).join('')+'</div>';
   for(const k in tc)delete tc[k];
 }
 function updTims(){
@@ -1238,7 +1255,7 @@ function updTims(){
   const shn=legList[legNo]&&legList[legNo].sig==='shunt';   // 入換中は列番・行先・区間を出さない
   setT('tN',shn?'':trainNo);setT('tD',shn?'':tn(stns[stns.length-1]));
   setT('tS',shn?'':tn(prev)+(t?' → '+tn(t):''));
-  const p=tpos(st.s);if(tc.u!==p){tc.u=p;$('#tU').style.left=p+'%'}
+  const p=Math.round(tposS(st.s)*10)/10;if(tc.u!==p){tc.u=p;$('#tU').style.left=p+'%'}
   stns.forEach((x,i)=>{
     const tt=x.dep!=null?x.dep:x.arr;if(tt==null)return;
     const ps=clk>=tt;if(tc['p'+i]!==ps){tc['p'+i]=ps;$('#tt'+i).classList.toggle('p',ps)}

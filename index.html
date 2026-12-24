@@ -47,10 +47,19 @@ canvas{display:block}
 .tm-bt{position:absolute;left:.4vh;right:.4vh;bottom:.4vh;display:flex;gap:.3vh}
 .tm-bt span{flex:1;background:#2b62c9;color:#dbe8ff;font-size:.95vh;text-align:center;padding:.3vh 0;white-space:nowrap;overflow:hidden}
 #eb{left:49%;top:58%;width:7.4vh;height:7.4vh;border:0;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ff7a6b,#c2281c 55%,#7d1510);box-shadow:0 .5vh 1vh #000a}
-#ver{position:absolute;right:6vw;top:1vh;font-size:1.6vh;color:#ffffffb0;text-shadow:0 1px 3px #000}
-#warn{position:absolute;left:6vw;top:17vh;font-size:1.9vh;color:#ffb4a8;text-shadow:0 1px 3px #000}
+#ver{position:absolute;right:6vw;top:18vh;font-size:1.6vh;color:#ffffffb0;text-shadow:0 1px 3px #000}
+#warn{position:absolute;left:6vw;top:24vh;font-size:1.9vh;color:#ffb4a8;text-shadow:0 1px 3px #000}
 .ap{position:absolute;background:#0c1d36e8;color:#cfe0f5;border-radius:1vh;padding:.8vh 1.4vh;box-shadow:0 .4vh 1.2vh #0006;font-size:1.7vh;line-height:1.35}
 .ap span{color:#8fa6c4;margin-right:1vh}.ap b{font-weight:600;color:#fff;font-variant-numeric:tabular-nums}
+/* ---- 上の案内バー(オリジナルデザイン) ---- */
+#bar{position:absolute;left:0;top:0;width:100%;height:17vh;background:#80ced1;font-family:"Dela Gothic One","Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif;font-weight:900;overflow:hidden;pointer-events:none}
+#bar>*{position:absolute;white-space:nowrap;line-height:1;transform:translateY(-50%)}
+#bar .bs{color:#fff;font-size:min(3.6vh,1.9vw);-webkit-text-stroke:.55vh #000;paint-order:stroke fill;text-shadow:0 0 .1vh #000}
+#bar .bo{color:#ff7a1a;font-size:min(6vh,3.2vw)}
+#bar .br{color:#ff3b30;font-size:min(6vh,3.2vw)}
+#bar .ol{color:#fff;font-size:min(3.4vh,1.8vw);-webkit-text-stroke:.45vh #ff3b30;paint-order:stroke fill}
+#bar .bg{color:#ff3b30;font-size:min(6.2vh,3.4vw)}
+#pB{font-style:normal;color:#ff3b30;font-size:min(3.8vh,2vw);border:.45vh solid #ff3b30;padding:.5vh 1vh;box-sizing:content-box;line-height:1}
 #tp{left:6vw;top:2vh;min-width:24vh}
 #tp .ar{display:flex;justify-content:space-between;gap:2vh;white-space:nowrap}
 #tp .big b{color:#ffd45c;font-size:2.6vh}
@@ -58,7 +67,8 @@ canvas{display:block}
 #tc b{font-size:3vh}
 #tc i{font-style:normal;background:#d8392b;color:#fff;border-radius:.6vh;padding:.2vh .9vh;font-size:1.6vh}
 #tc small{font-size:1.6vh;color:#9fd0ff}
-#pz{position:absolute;right:6vw;top:5vh;pointer-events:auto;border:0;border-radius:1vh;background:#0c1d36e8;color:#cfe0f5;font-family:inherit;font-size:1.7vh;padding:1vh 1.6vh}
+#sk{position:absolute;right:6vw;top:27vh;pointer-events:auto;border:0;border-radius:1vh;background:#1d5fa8ee;color:#fff;font-family:inherit;font-size:1.7vh;padding:1vh 1.6vh}
+#pz{position:absolute;right:6vw;top:22vh;pointer-events:auto;border:0;border-radius:1vh;background:#0c1d36e8;color:#cfe0f5;font-family:inherit;font-size:1.7vh;padding:1vh 1.6vh}
 .tm-tt{position:relative;height:3.7vh}
 .tt{position:absolute;top:0;font-style:normal;font-size:1.25vh;line-height:1.15;white-space:nowrap;transform:translateX(-50%);color:#5fe8ff;text-align:center}
 .tt.p{color:#ff6ee0}.tt sup{font-size:.85vh}
@@ -69,16 +79,30 @@ canvas{display:block}
 #msg table{margin:8px auto;font-size:20px;border-collapse:collapse;background:#0009}
 #msg td{padding:4px 14px}
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&display=swap" rel="stylesheet">
 </head>
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:四宮④⑤・入換単独を廃止 12/24</div>
-  <div id="tp" class="ap"><div class="ar"><span>現在時刻</span><b id="pC"></b></div><div class="ar"><span id="pL">到着目標</span><b id="pT"></b></div><div class="ar big"><span>停車位置まで</span><b id="pD"></b></div></div>
-  <div id="tc" class="ap"><span>次の停車駅</span><b id="pN"></b><i id="pB">停車</i><small id="pS"></small></div>
+  <div id="ver">版:空・天気・飛ぶボタン 12/24</div>
+  <div id="pS" class="ap" style="left:6vw;top:18vh"></div>
   <button id="pz">一時停止</button>
+  <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
   <div id="msg"></div>
   <div class="pl"></div><div class="pr"></div>
+  <div id="bar">
+    <div class="bs" style="left:1.4%;top:3.7vh">この電車は</div>
+    <div class="bo" id="pDst" style="left:3.3%;top:10.4vh"></div>
+    <div class="bs" style="left:38.3%;top:3.7vh">次は</div>
+    <i id="pB" style="left:45.8%;top:3.4vh">停車</i>
+    <div class="br" id="pN" style="left:40.4%;top:10.4vh"></div>
+    <div class="bs" style="left:57.5%;top:3.2vh">現在時刻</div>
+    <b class="bs" id="pC" style="left:66.5%;top:3.2vh"></b>
+    <div class="bs" style="left:78.5%;top:3.2vh">停止位置まで</div>
+    <div class="bs" id="pL" style="left:57.5%;top:8.7vh">停車目標</div>
+    <b class="ol" id="pT" style="left:66.5%;top:8.7vh"></b>
+    <b class="bg" id="pD" style="left:78.5%;top:10.2vh"></b>
+  </div>
   <div id="dash">
     <div class="lamps"><span id="lA">ATS</span><span id="lD" class="g">停車</span><span id="lS">信号</span><span id="lO">ドア</span></div>
     <svg class="g1" id="g1" viewBox="-50 -50 100 100"></svg>
@@ -133,7 +157,7 @@ function label(text){
   const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));sp.scale.set(8,2,1);return sp;
 }
 
-let scene,cam,ren;
+let scene,cam,ren,hemi,sunL,head,rainCv,WX='clear',envT=-1e9;
 function mkT(){return P.map((_,i)=>P[Math.min(i+1,P.length-1)].clone().sub(P[Math.max(i-1,0)]).normalize())}
 function start(d0,sel){
   const p0=d0.points[0];
@@ -144,11 +168,16 @@ function start(d0,sel){
   STEP=25;P=main.map(p=>new THREE.Vector3(p.x,p.z,-p.y));S=main.map(p=>p.s);L=S[S.length-1];T=mkT();
 
   scene=new THREE.Scene();scene.background=new THREE.Color(0xbcd6ea);scene.fog=new THREE.Fog(0xbcd6ea,80,1100);
-  scene.add(new THREE.HemisphereLight(0xffffff,0x667766,0.95));
-  const sun=new THREE.DirectionalLight(0xffffff,0.6);sun.position.set(50,100,30);scene.add(sun);
+  hemi=new THREE.HemisphereLight(0xffffff,0x667766,0.95);scene.add(hemi);
+  sunL=new THREE.DirectionalLight(0xffffff,0.6);sunL.position.set(50,100,30);scene.add(sunL);
   cam=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,0.3,1500);
   ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.setSize(innerWidth,innerHeight);document.body.prepend(ren.domElement);
   addEventListener('resize',()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()});
+  // 夜用の前照灯(カメラに付ける)と、雨の重ね描き用キャンバス、天気の抽選
+  scene.add(cam);head=new THREE.SpotLight(0xfff2d0,0,140,0.5,0.5,1);head.position.set(0,-0.6,0);cam.add(head);head.target.position.set(0,-1.5,-30);cam.add(head.target);
+  rainCv=document.createElement('canvas');rainCv.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none';ren.domElement.after(rainCv);
+  {const q=new URLSearchParams(location.search).get('w'),r=Math.random();WX=WXD[q]?q:(r<0.5?'clear':r<0.78?'cloudy':r<0.92?'rain':'fog');envT=-1e9;
+   const v=$('#ver');if(v&&!v.dataset.base)v.dataset.base=v.textContent;if(v)v.innerHTML=v.dataset.base+'<br>'+(DATE_O.getMonth()+1)+'月'+DATE_O.getDate()+'日 '+WXD[WX].lbl}
 
   if(D.terrain)terrain();else scene.add(ribbon(0,220,-0.45,0x78946a));
   buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();
@@ -380,7 +409,16 @@ function selectRoute(d0,main,sel){
       legList.push(...mainLegs);
     }
     if(rw[rw.length-1][0]==='四宮')legList.push(...shuntLegs(rt,'in'));
-    legList.forEach((g,i)=>{g.chain=legList.length>1})
+    legList.forEach((g,i)=>{g.chain=legList.length>1});
+    // 時計: 出庫は発車の8分前から、入庫は終着の時刻からそのまま続ける
+    const r0=rw[0],fd=tsec(r0[2]||r0[1]);let first=true;
+    legList.forEach(g=>{
+      if(g.sig!=='shunt')return;
+      const afterMain=legList.indexOf(g)>legList.findIndex(x=>x.sig==='main');
+      if(afterMain)g.cont=true;
+      else if(first&&rw[0][0]==='四宮'){g.clk=fd-480;first=false}
+      else g.cont=true;
+    });
   }
   startLeg(0);
 }
@@ -407,7 +445,7 @@ function startLeg(k){
     LIM=rs.lim;LIMR=rs.raw;
     if(new URLSearchParams(location.search).get('debug')==='lim')showLimReport(rs,pts,allSt,dir);
   }else LIMR=LIM;
-  applyRun(g.run);
+  applyRun(g.run,g);
   for(const k in oppModels){scene.remove(oppModels[k]);delete oppModels[k]}
   oppTrains=g.sig==='main'?buildOpp(g):[];
   legObjs.forEach(o=>scene.remove(o));legObjs=[];
@@ -1014,7 +1052,58 @@ function updOpp(){
   }
 }
 
+// ================= 時刻と季節に合わせた空・太陽・天気 =================
+const DATE_O=(()=>{const q=new URLSearchParams(location.search).get('date');let d=new Date();if(q&&/^\d{1,2}-\d{1,2}$/.test(q)){const a=q.split('-').map(Number);d=new Date(d.getFullYear(),a[0]-1,a[1])}return d})();
+const WXD={clear:{lbl:'晴れ',gray:0,amb:1,sun:1,far:1100,fnear:80},cloudy:{lbl:'くもり',gray:0.55,amb:0.95,sun:0.35,far:900,fnear:60},rain:{lbl:'雨',gray:0.8,amb:0.8,sun:0.12,far:520,fnear:30},fog:{lbl:'霧',gray:0.85,amb:0.95,sun:0.2,far:230,fnear:8}};
+const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)};
+function sunPos(clk){ // 京都(北緯35.0度・東経135.8度)の太陽の高さ(度)と方位(北から時計回り・ラジアン)
+  const n=Math.floor((DATE_O-new Date(DATE_O.getFullYear(),0,0))/864e5),B=2*Math.PI*(n-81)/365;
+  const eot=9.87*Math.sin(2*B)-7.53*Math.cos(B)-1.5*Math.sin(B);
+  const dec=23.44*Math.PI/180*Math.sin(2*Math.PI*(284+n)/365),lat=35.0*Math.PI/180;
+  const ts=clk/3600+(eot+4*(135.8-135))/60,om=(ts-12)*15*Math.PI/180;
+  const el=Math.asin(Math.sin(lat)*Math.sin(dec)+Math.cos(lat)*Math.cos(dec)*Math.cos(om));
+  const cosA=(Math.sin(dec)-Math.sin(el)*Math.sin(lat))/((Math.cos(el)*Math.cos(lat))||1e-6);
+  let az=Math.acos(Math.max(-1,Math.min(1,cosA)));if(om>0)az=2*Math.PI-az;
+  return {el:el*180/Math.PI,az};
+}
+const C_NIGHT=new THREE.Color(0x0a1224),C_DAY=new THREE.Color(0xbcd6ea),C_TW=new THREE.Color(0xe39a6e),C_GR=new THREE.Color(0x9aa2a8);
+function applyEnv(clk){
+  if(!scene||!hemi)return;
+  const sp=sunPos(clk),e=sp.el,k=smooth(-7,7,e),w=WXD[WX];
+  const sky=C_NIGHT.clone().lerp(C_DAY,k);
+  sky.lerp(C_TW,Math.exp(-Math.pow((e-1)/5,2))*(WX==='clear'?0.55:0.25));
+  sky.lerp(C_GR.clone().multiplyScalar(0.2+0.8*k),w.gray);
+  scene.background.copy(sky);scene.fog.color.copy(sky);scene.fog.near=w.fnear;scene.fog.far=w.far*(0.65+0.35*k);
+  hemi.intensity=(0.14+0.85*k)*w.amb;
+  const ce=Math.cos(sp.el*Math.PI/180);
+  sunL.position.set(Math.sin(sp.az)*ce*100,Math.max(2,Math.sin(sp.el*Math.PI/180)*100),-Math.cos(sp.az)*ce*100);
+  sunL.intensity=0.8*smooth(-1,12,e)*w.sun;
+  sunL.color.setRGB(1,0.72+0.28*smooth(0,20,e),0.5+0.5*smooth(0,25,e));
+  head.intensity=(1-k)*1.4;
+}
+function envTick(){const c=clockNow();if(Math.abs(c-envT)>20){envT=c;applyEnv(c)}}
+const rainDrops=Array.from({length:170},()=>({x:Math.random(),y:Math.random(),l:0.02+Math.random()*0.03,s:0.012+Math.random()*0.012}));
+function rainFx(){
+  if(!rainCv)return;
+  if(WX!=='rain'){rainCv.style.display='none';return}
+  rainCv.style.display='';
+  if(rainCv.width!==innerWidth||rainCv.height!==innerHeight){rainCv.width=innerWidth;rainCv.height=innerHeight}
+  const g=rainCv.getContext('2d'),W=rainCv.width,H=rainCv.height,sl=0.01+Math.min(0.05,st.v*0.002);
+  g.clearRect(0,0,W,H);g.strokeStyle='rgba(215,225,238,0.45)';g.lineWidth=1.2;g.beginPath();
+  for(const d of rainDrops){d.y+=d.s;if(d.y>1){d.y=-0.05;d.x=Math.random()}g.moveTo(d.x*W,d.y*H);g.lineTo((d.x-sl*d.l*10)*W,(d.y+d.l)*H)}
+  g.stroke();
+}
+// 時間が余ったとき、発車時刻の10秒前まで時計を進める
+function skipRef(){
+  if(paused||st.done||st.v>0.03)return null;
+  const r=stns[st.idx-1];
+  return (r&&r.dep!=null&&clockNow()<r.dep-11)?r:null;
+}
+$('#sk').addEventListener('pointerdown',e=>{e.preventDefault();const r=skipRef();if(r){st.t=(st.t||0)+(r.dep-10-clockNow())}});
+
 function draw(){
+  envTick();rainFx();
+  {const b=$('#sk'),on=!!skipRef();if(b.style.display!==(on?'':'none'))b.style.display=on?'':'none'}
   updOpp();
   const a=at(st.s),b=basis(a.t),eye=a.pos.clone().addScaledVector(b.u,2.45);
   // 注視点は20m先。路線の終端を越える分は、終端の向きにまっすぐ延ばす(終端で真下を向かないように)
@@ -1109,8 +1198,12 @@ const RUNS=[
  {id:'C1005',note:'',dir:'up',sub:'浜大津 10:48発',rows:[['浜大津',null,'10:48:00'],['上栄町',null,'10:51:25'],['大谷',null,'10:55:15'],['追分',null,'10:57:45'],['四宮','10:59:40','11:00:40'],['山科',null,'11:01:55'],['御陵','11:04:00',null]]},
  {id:'1031',note:'土休 05',dir:'up',endAt:'四宮',sub:'浜大津 10:00発(四宮止まり)',set:['810','860','859','809'],rows:[['浜大津',null,'10:00:00'],['上栄町',null,'10:02:55'],['大谷',null,'10:06:45'],['追分',null,'10:09:15'],['四宮','10:11:00',null]]},
 ];
-function applyRun(run){
-  if(!run){clock0=10*3600+30*60;stns.forEach(x=>{x.arr=x.dep=null});return}
+function applyRun(run,g){
+  if(!run){
+    if(g&&g.clk!=null){clock0=g.clk;st.t=0}
+    else if(g&&g.cont){clock0=clockNow();st.t=0}
+    else clock0=10*3600+30*60;
+    stns.forEach(x=>{x.arr=x.dep=null});return}
   {const f=stns.filter(x=>run.rows.some(r=>r[0]===sn(x.name)));if(f.length>=2)stns=f} // ダイヤに載っている駅だけ(途中始発・途中終着に対応)
   stns.forEach(x=>{
     x.arr=x.dep=null;
@@ -1118,7 +1211,7 @@ function applyRun(run){
     x.dep=r[2]!=null?tsec(r[2]):null;x.arrShown=r[1]!=null;
     x.arr=r[1]!=null?tsec(r[1]):(x.dep!=null?x.dep-DW:null);
   });
-  const f=stns[0];clock0=(f.dep!=null?f.dep:(f.arr||clock0))-15;
+  const f=stns[0];clock0=(f.dep!=null?f.dep:(f.arr||clock0))-15;st.t=0;
 }
 function buildTims(){
   const g=legList[legNo]||{},run=g.run;
@@ -1153,8 +1246,10 @@ function updPanels(){
   setT('pC',fmtHMS(clockNow()));
   const atSt=st.idx<stns.length&&st.v<0.03&&cs&&cs.dep!=null&&Math.abs(st.s-cs.tgt)<30;
   if(atSt){setT('pL','発車時刻');setT('pT',fmtHMS(cs.dep))}
-  else{setT('pL','到着目標');setT('pT',t&&t.arr!=null?fmtHMS(t.arr):'--:--:--')}
-  setT('pD',t?`${Math.max(0,Math.round(t.tgt-st.s))} m`:'--');
+  else{setT('pL','停車目標');setT('pT',t&&t.arr!=null?fmtHMS(t.arr):'--:--:--')}
+  setT('pD',t?`${Math.max(0,Math.round(t.tgt-st.s))}m`:'--');
+  {const ls=stns[stns.length-1];const nm=ls?(sn(ls.name)==='御陵'&&legList[legNo]&&(legList[legNo].up||legList[legNo].shift)?'太秦天神川':dn(ls)):'';setT('pDst',nm+'行き')}
+  setT('pB','停車');
   const wait=needDoors&&!st.doorDone,sd=cs&&cs.side?(cs.side<0?'左':'右')+'側':'';
   setT('pN',t?dn(t):'終点');
   setT('pS',wait?((st.doorL||st.doorR)?'乗降中 ドアを閉めて下さい':`${sd}のドアを開けて下さい`):(t&&t.side?(t.side<0?'左側':'右側'):'')+`　勾配${g>0?'上り':g<0?'下り':''}${Math.abs(g)}‰`);

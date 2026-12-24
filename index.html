@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>大津線 運転体験(試験版Test)</title>
+<title>大津線 運転体験(京津線・御陵→びわ湖浜大津)</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:-apple-system,"Hiragino Sans",sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
 canvas{display:block}
@@ -73,7 +73,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:上り修正・建物配色 12/16</div>
+  <div id="ver">版:制限速度表 12/16</div>
   <div id="tp" class="ap"><div class="ar"><span>現在時刻</span><b id="pC"></b></div><div class="ar"><span id="pL">到着目標</span><b id="pT"></b></div><div class="ar big"><span>停車位置まで</span><b id="pD"></b></div></div>
   <div id="tc" class="ap"><span>次の停車駅</span><b id="pN"></b><i id="pB">停車</i><small id="pS"></small></div>
   <button id="pz">一時停止</button>
@@ -100,9 +100,9 @@ canvas{display:block}
 const $=s=>document.querySelector(s),RAD=Math.PI/180,RE=6371000;
 let STEP=25;
 // ---- 車両・運転の仮設定(800系の実際の諸元に後で差し替え) ----
-const VMAX=75/3.6,A_MAX=3.0/3.6,V_KNEE=40/3.6,B_STEP=0.14,B_EB=1.1;
+const VMAX=70/3.6,A_MAX=3.0/3.6,V_KNEE=40/3.6,B_STEP=0.14,B_EB=1.1;
 const msg=(h)=>{$('#msg').innerHTML=h};
-let D,P=[],T=[],S=[],L=0,LIM=[],stns=[];
+let D,P=[],T=[],S=[],L=0,LIM=[],LIMR=[],stns=[];
 const st={s:0,v:0,pw:0,br:7,eb:false,dwell:0,idx:1,scores:[],ats:0,auto:false,done:false,brkStop:false,doorL:false,doorR:false,openT:0,doorDone:true,doorErr:0,finalWait:false,errs:new Set()};
 
 Promise.all([
@@ -218,18 +218,98 @@ function upOnWrongSide(u,main){
   return tot>8&&bad/tot>0.2;
 }
 
+
+// ================= 制限速度表(運転士のメモをそのままデータ化) =================
+const BASE_LIM=70;     // 「制限解除」= 70km/h
+const TRAIN_LEN=68;    // 「全車両が通過で」の編成長(m)
+// 規則は進行方向の順に並べる。各規則の制限は、次の規則の位置まで続く
+//  dep:駅の出発(停止位置)から / pre:駅の停止位置の手前○mから / at:駅の停止位置から○m先 / whole:〃(全車両が通過してから)
+//  curveEnd:次のカーブを抜け切った所から / curveIn:次のカーブに入る所から / sharp:2駅の間で一番きついカーブに入る所から
+//  tunnelCurve:トンネル付近のカーブの手前○mの直線から / tunnelExit:トンネルを出た所から / tunnelEntry:トンネルに入る所から
+//  tram:併用軌道に入る所から / lastCurve:最後のカーブに入る所から
+const LIM_RULES={
+ up:[ // びわ湖浜大津 → 御陵
+  ['dep','浜大津',15],['curveEnd',70],
+  ['pre','上栄町',45,300],['dep','上栄町',25],
+  ['at','上栄町',250,30,'長安寺踏切(位置は仮)'],['at','上栄町',550,35,'国道合流前(位置は仮)'],
+  ['tunnelCurve',20,60],['curveEnd',35],
+  ['dep','大谷',45],['curveEnd',70],
+  ['sharp','大谷','追分',40,'名神合流カーブ'],['dep','追分',70],
+  ['pre','四宮',25,250,'四宮⑤合流手前(位置は仮)'],['dep','四宮',70],
+  ['tunnelEntry',55,-30]],
+ down:[ // 御陵 → びわ湖浜大津
+  ['dep','御陵',70],
+  ['tunnelExitCurve',30,60],['curveEnd',70],
+  ['pre','四宮',45,300,'四宮の分岐器手前(常時注意45)'],['dep','四宮',25],
+  ['at','四宮',250,55,'四宮⑤が消える所(位置は仮)'],
+  ['dep','追分',60],['sharp','追分','大谷',40,'名神合流カーブ'],['curveEnd',70],
+  ['pre','大谷',45,250],['dep','大谷',35],
+  ['tunnelExit',20],['curveEnd',35],
+  ['whole','上栄町',-450,25,'国道離別地点を全車両が通過(位置は仮)'],['at','上栄町',70,25,'御陵方面ホームを通過'],
+  ['tram',15,'上栄町',150],['curveEnd',70],['lastCurve',15]]
+};
+function findCurves(pts){
+  const cs=[];let a=-1,last=-1,gap=0;
+  const close=()=>{if(a>=0&&(last-a>=1||Math.abs(pts[a].r)<=150)){let rm=1e9;for(let i=a;i<=last;i++)rm=Math.min(rm,Math.abs(pts[i].r));cs.push({s:pts[a].s,e:pts[last].s+12,rmin:rm})}a=-1;gap=0};
+  pts.forEach((p,i)=>{
+    if(p.r!=null&&Math.abs(p.r)<=450){if(a<0)a=i;last=i;gap=0}
+    else if(a>=0){gap++;if(gap>2)close()}
+  });
+  close();return cs;
+}
+function resolveLimits(pts,all,dir){
+  const n=pts.length,Ls=pts[n-1].s,st=nm=>all.find(x=>sn(x.name)===nm);
+  const runs=f=>{const r=[];let a=-1;pts.forEach((p,i)=>{if(f(p)){if(a<0)a=i}else if(a>=0){r.push({s:pts[a].s,e:pts[i-1].s+12});a=-1}});if(a>=0)r.push({s:pts[a].s,e:Ls});return r};
+  const curves=findCurves(pts),tun=runs(p=>p.tun),tram=runs(p=>p.tr);
+  const under=tun.filter(t=>t.s<=300||t.e>=Ls-300),mids=tun.filter(t=>!(t.s<=300||t.e>=Ls-300));   // 御陵側の地下 / 途中のトンネル(大谷付近)
+  const ev=[],unresolved=[];let cur=0;
+  const add=(pos,v,why)=>{pos=Math.max(cur,Math.min(Ls,pos));ev.push({pos,v,why});cur=pos};
+  const nc=from=>curves.find(c=>c.e>from+1);
+  for(const r of LIM_RULES[dir]){
+    const k=r[0];let x,c,t;
+    if(k==='dep'){x=st(r[1]);x?add(x.tgt,r[2],r[1]+'出発'):unresolved.push(r)}
+    else if(k==='pre'){x=st(r[1]);x?add(x.tgt-r[3],r[2],r[4]||r[1]+'の手前'+r[3]+'m'):unresolved.push(r)}
+    else if(k==='at'||k==='whole'){x=st(r[1]);x?add(x.tgt+r[2]+(k==='whole'?TRAIN_LEN:0),r[3],r[4]||(r[1]+(r[2]>=0?'の先':'の手前')+Math.abs(r[2])+'m')):unresolved.push(r)}
+    else if(k==='curveEnd'){c=nc(cur);c?add(c.e,r[1],'カーブを抜け切った所'):unresolved.push(r)}
+    else if(k==='curveIn'){c=nc(cur);c?add(c.s,r[1],'カーブに入る所'):unresolved.push(r)}
+    else if(k==='sharp'){
+      const a=st(r[1]),b=st(r[2]);
+      if(a&&b){const lo=Math.min(a.tgt,b.tgt)-20,hi=Math.max(a.tgt,b.tgt)+20;
+        const cc=curves.filter(c=>c.s>=Math.max(cur-40,lo)&&c.e<=hi).sort((p,q)=>p.rmin-q.rmin)[0];
+        cc?add(cc.s,r[3],r[4]||'カーブ(最もきつい)'):unresolved.push(r)}else unresolved.push(r)}
+    else if(k==='tunnelCurve'){t=mids.find(t=>t.e>cur);if(t){c=curves.find(c=>c.e>=t.s-80&&c.s<=t.s+250);add((c?Math.min(c.s,t.s):t.s)-r[2],r[1],'トンネル付近のカーブの手前')}else unresolved.push(r)}
+    else if(k==='tunnelExit'){t=mids.find(t=>t.e>cur);t?add(t.e,r[1],'トンネルを出た所'):unresolved.push(r)}
+    else if(k==='tunnelExitCurve'){t=under.find(t=>t.s<=300);const ex=t?t.e:150;c=curves.find(c=>c.e>ex+1);c?add(c.s-r[2],r[1],'地下を出て最初のカーブの手前'):unresolved.push(r)}
+    else if(k==='tunnelEntry'){t=under.filter(t=>t.e>=Ls-300).pop();add((t?t.s:Ls-250)+r[2],r[1],'地下に入る所'+(t?'':'(位置は仮)'))}
+    else if(k==='tram'){t=tram.find(t=>t.e>cur);if(t)add(t.s,r[1],'併用軌道に入る所');else{x=st(r[2]);x?add(x.tgt+r[3],r[1],'併用軌道に入る所(位置は仮)'):unresolved.push(r)}}
+    else if(k==='lastCurve'){c=curves.filter(c=>c.e>cur).pop();c?add(c.s,r[1],'最後のカーブ'):unresolved.push(r)}
+  }
+  // 位置ごとの制限(生の値)
+  const raw=pts.map(p=>{let v=BASE_LIM;for(const e of ev){if(p.s>=e.pos)v=e.v;else break}return v});
+  // 急に下がる所は、ATS-Pのように手前からなだらかに下げる(減速度0.8m/s²で止まれる範囲)
+  const lim=raw.slice(),a=0.6;
+  for(let i=n-2;i>=0;i--){const ds=pts[i+1].s-pts[i].s,vn=lim[i+1]/3.6,vl=Math.sqrt(vn*vn+2*a*ds)*3.6;if(vl<lim[i])lim[i]=Math.round(vl)}
+  return {raw,lim,ev,unresolved,curves,tun,tram};
+}
+function limitReport(res,pts,all,dir){
+  const nm=pos=>{let b=null;for(const x of all){if(x.tgt<=pos+1)b=x}return b?sn(b.name)+'から':'始発から'};
+  const rows=res.ev.map(e=>`<tr><td>${(e.pos/1000).toFixed(2)}km</td><td>${nm(e.pos)}${Math.max(0,Math.round(e.pos-(all.filter(x=>x.tgt<=e.pos+1).pop()||{tgt:0}).tgt))}m</td><td><b>${e.v}</b></td><td>${e.why}</td></tr>`).join('');
+  const un=res.unresolved.length?`<div style="color:#ffb4a8">位置を決められなかった規則: ${res.unresolved.map(r=>r.join('/')).join(' , ')}</div>`:'';
+  return `<div style="font-size:1.6vh;text-align:left;background:#0c1d36f0;color:#dfe8f5;padding:1.2vh 1.6vh;border-radius:1vh;max-height:60vh;overflow:auto;touch-action:pan-y"><b>制限速度の割り当て結果(${dir==='up'?'御陵行':'浜大津行'}) ※タップで閉じる</b><table style="border-collapse:collapse;margin-top:.6vh"><tr><th>位置</th><th>目印</th><th>km/h</th><th>内容</th></tr>${rows}</table>${un}カーブ ${res.curves.length}か所 / トンネル ${res.tun.length}か所(うち地下 ${res.tun.filter(t=>t.s<=300||t.e>=pts[pts.length-1].s-300).length}) / 併用軌道 ${res.tram.length}か所を検出</div>`;
+}
+
 function selectRoute(d0,main,sel){
   const flip=a=>{const Sx=a[a.length-1].s;return a.map((_,k)=>{const p=a[a.length-1-k];return {...p,s:Sx-p.s,grade:-p.grade}})};
   trainNo=sel.run?sel.run.id+(sel.run.note?' '+sel.run.note:''):(sel.k==='down'||sel.k==='up')?'':'入換';
   legList=[];
   if(sel.k==='down'){
-    legList.push({pts:main,stations:d0.stations.map(x=>({...x})),step:25,vmax:75,shift:false,sig:'main',run:sel.run});
+    legList.push({pts:main,stations:d0.stations.map(x=>({...x})),step:25,vmax:70,shift:false,sig:'main',run:sel.run});
   }else if(sel.k==='up'&&d0.upRoute&&!upOnWrongSide(d0.upRoute,main)){   // 上り専用の経路(実際の線路だけをたどる)
     const u=d0.upRoute;
-    legList.push({pts:u.points.map(p=>({...p})),stations:u.stations.map(x=>({...x})),step:25,vmax:75,shift:false,up:true,sig:'main',run:sel.run});
+    legList.push({pts:u.points.map(p=>({...p})),stations:u.stations.map(x=>({...x})),step:25,vmax:70,shift:false,up:true,sig:'main',run:sel.run});
   }else if(sel.k==='up'){
     const Sx=main[main.length-1].s;
-    legList.push({pts:flip(main),stations:d0.stations.map(x=>({...x,s:Sx-x.s,p0:x.p1!=null?Sx-x.p1:null,p1:x.p0!=null?Sx-x.p0:null,side:x.side?-1:0})),step:25,vmax:75,shift:true,sig:'main',run:sel.run});
+    legList.push({pts:flip(main),stations:d0.stations.map(x=>({...x,s:Sx-x.s,p0:x.p1!=null?Sx-x.p1:null,p1:x.p0!=null?Sx-x.p0:null,side:x.side?-1:0})),step:25,vmax:70,shift:true,sig:'main',run:sel.run});
   }else{
     const r=sel.r;
     let legs=(r.legs||[r.points]).map(a=>a.map(p=>({...p,tun:0})));
@@ -263,6 +343,12 @@ function startLeg(k){
   });
   stns=g.stations.map(x=>({...x})).sort((a,b)=>a.s-b.s);
   stns.forEach(x=>{if(x.tgt==null)x.tgt=x.p1!=null?x.p1-2:x.s;x.tgt=Math.max(0,Math.min(x.tgt,L-3))}); // 停止目標=ホームの進行方向の端の手前2m(路線の終端より手前)
+  const allSt=stns.slice();
+  if(g.sig==='main'){
+    const dir=(g.shift||g.up)?'up':'down',rs=resolveLimits(pts,allSt,dir);
+    LIM=rs.lim;LIMR=rs.raw;
+    if(new URLSearchParams(location.search).get('debug')==='lim')showLimReport(rs,pts,allSt,dir);
+  }else LIMR=LIM;
   applyRun(g.run);
   for(const k in oppModels){scene.remove(oppModels[k]);delete oppModels[k]}
   oppTrains=g.sig==='main'?buildOpp(g):[];
@@ -629,7 +715,7 @@ function platformsOSM(){
 }
 
 function gradeAt(s){const a=at(s),i=a.i;return D.points[i].grade}
-function baseLim(s){const i0=Math.max(0,Math.floor((s-50)/STEP)),i1=Math.min(LIM.length-1,Math.floor(s/STEP)+1);let m=75;for(let i=i0;i<=i1;i++)m=Math.min(m,LIM[i]);return m}
+function baseLim(s){const i0=Math.max(0,Math.floor((s-50)/STEP)),i1=Math.min(LIM.length-1,Math.floor(s/STEP)+1);let m=70;for(let i=i0;i<=i1;i++)m=Math.min(m,LIM[i]);return m}
 function limAt(s){
   let m=baseLim(s);
   const i=sigs.findIndex(o=>o.s>s-0.5),ns=i<0?null:sigs[i],ps=i<0?sigs[sigs.length-1]:sigs[i-1];
@@ -637,7 +723,12 @@ function limAt(s){
   if(ns&&ns.state==='R'){const d=ns.s-s;if(d<=600)m=Math.min(m,d<=3?0:Math.round(Math.sqrt(1.5*(d-3))*3.6))} // 停止信号の手前は減速パターン
   return m;
 }
-function ahead(s){let m=baseLim(s),dist=0;for(let d=25;d<=400;d+=25){const l=baseLim(Math.min(L,s+d));if(l<m){m=l;dist=d;break}}return {m,dist}}
+function baseLimRaw(s){const i0=Math.max(0,Math.floor((s-50)/STEP)),i1=Math.min(LIMR.length-1,Math.floor(s/STEP)+1);let m=70;for(let i=i0;i<=i1;i++)m=Math.min(m,LIMR[i]);return m}
+function ahead(s){let m=baseLimRaw(s),dist=0;for(let d=25;d<=600;d+=25){const l=baseLimRaw(Math.min(L,s+d));if(l<m){m=l;dist=d;break}}return {m,dist}}
+function showLimReport(rs,pts,all,dir){
+  const d=document.createElement('div');d.style.cssText='position:fixed;left:50%;top:8vh;transform:translateX(-50%);z-index:9;pointer-events:auto;max-width:92vw';
+  d.innerHTML=limitReport(rs,pts,all,dir);d.onclick=()=>d.remove();document.body.appendChild(d);
+}
 
 function step(dt){
   if(!stns.length||st.done)return;

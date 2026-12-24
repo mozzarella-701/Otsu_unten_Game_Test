@@ -231,11 +231,11 @@ function buildUpRoute(c){
   if(best.wrongLen<=350){   // 右側の線路を走る距離が350m以下(駅の端から渡り線まで)なら、実際の線路をそのままたどる
     mode='実線路';
     const rs=resample(best.path.map(id=>ll[id]),25,best.path.map(()=>false)),r=rs.res,m=r.length;
-    r.forEach(p=>{const xy=XY(p.lat,p.lon);p.x=xy[0];p.y=xy[1];const q=near(p.x,p.y);p.z=q[1];p.tun=res[q[4]].tun?1:0});
+    r.forEach(p=>{const xy=XY(p.lat,p.lon);p.x=xy[0];p.y=xy[1];const q=near(p.x,p.y);p.z=q[1];p.tun=res[q[4]].tun?1:0;p.tr=res[q[4]].tram?1:0});
     const zs=r.map((p,i)=>{let a=0,k=0;for(let j=Math.max(0,i-3);j<=Math.min(m-1,i+3);j++){a+=r[j].z;k++}return a/k});
     points=r.map((p,i)=>{
       const a=r[Math.max(0,i-2)],b=r[Math.min(m-1,i+2)],g=(zs[Math.min(m-1,i+2)]-zs[Math.max(0,i-2)])/((b.s-a.s)||1)*1000;
-      return {s:Math.round(p.s*10)/10,x:+p.x.toFixed(1),y:+p.y.toFixed(1),z:+zs[i].toFixed(1),grade:Math.round(g),r:i>=2&&i<m-2?radius(r[i-2],p,r[i+2]):null,tun:p.tun};
+      return {s:Math.round(p.s*10)/10,x:+p.x.toFixed(1),y:+p.y.toFixed(1),z:+zs[i].toFixed(1),grade:Math.round(g),r:i>=2&&i<m-2?radius(r[i-2],p,r[i+2]):null,tun:p.tun,tr:p.tr};
     });
   }else{
     // 実際の線路をたどると右側走行になる場合: 下りの線路(A)の隣で実測した線路(B)の位置を使い、必ず左側の線路を走る。
@@ -257,13 +257,13 @@ function buildUpRoute(c){
     const path=[];
     for(let i=n-1;i>=0;i--){
       const a=res[Math.max(0,i-1)],b=res[Math.min(n-1,i+1)];let tx=b.x-a.x,ty=b.y-a.y;const tl=Math.hypot(tx,ty)||1;tx/=tl;ty/=tl;
-      path.push({x:res[i].x+ty*sm[i],y:res[i].y-tx*sm[i],z:res[i].z,tun:res[i].tun?1:0});   // 右(下り向き)= (ty,-tx)
+      path.push({x:res[i].x+ty*sm[i],y:res[i].y-tx*sm[i],z:res[i].z,tun:res[i].tun?1:0,tr:res[i].tram?1:0});   // 右(下り向き)= (ty,-tx)
     }
     let acc=0;path.forEach((p,i)=>{if(i)acc+=Math.hypot(p.x-path[i-1].x,p.y-path[i-1].y);p.s=acc});
     const m=path.length,zs=path.map((p,i)=>{let a=0,k=0;for(let j=Math.max(0,i-3);j<=Math.min(m-1,i+3);j++){a+=path[j].z;k++}return a/k});
     points=path.map((p,i)=>{
       const a=path[Math.max(0,i-2)],b=path[Math.min(m-1,i+2)],g=(zs[Math.min(m-1,i+2)]-zs[Math.max(0,i-2)])/((b.s-a.s)||1)*1000;
-      return {s:Math.round(p.s*10)/10,x:+p.x.toFixed(1),y:+p.y.toFixed(1),z:+zs[i].toFixed(1),grade:Math.round(g),r:i>=2&&i<m-2?radius(path[i-2],p,path[i+2]):null,tun:p.tun};
+      return {s:Math.round(p.s*10)/10,x:+p.x.toFixed(1),y:+p.y.toFixed(1),z:+zs[i].toFixed(1),grade:Math.round(g),r:i>=2&&i<m-2?radius(path[i-2],p,path[i+2]):null,tun:p.tun,tr:p.tr};
     });
   }
   const m=points.length;
@@ -313,20 +313,20 @@ function shortest(ways,sts){
     for(const k in dist)if(!done.has(k)&&dist[k]<m){m=dist[k];u=k}
     if(u===null||u===t0)break;
     done.add(u);
-    for(const [v,d,tn] of adj[u]){const nd=m+d;if(dist[v]===undefined||nd<dist[v]){dist[v]=nd;prev[v]=u;pt[v]=tn}}
+    for(const [v,d,tn,tr] of adj[u]){const nd=m+d;if(dist[v]===undefined||nd<dist[v]){dist[v]=nd;prev[v]=u;pt[v]=tn;ptr[v]=tr}}
   }
   if(dist[t0]===undefined)throw new Error('御陵とびわ湖浜大津の線路がつながりません(京阪の線路が途切れています)');
   const p=[t0];while(p[0]!==s0)p.unshift(prev[p[0]]);
-  return {pts:p.map(id=>pos[id]),tun:p.map((id,i)=>i>0&&!!pt[id]),ids:p,ways:ok};
+  return {pts:p.map(id=>pos[id]),tun:p.map((id,i)=>i>0&&!!pt[id]),tram:p.map((id,i)=>i>0&&!!ptr[id]),ids:p,ways:ok};
 }
 
-function resample(pts,step,tun){
+function resample(pts,step,tun,tram){
   const c=[0];for(let i=1;i<pts.length;i++)c.push(c[i-1]+hav(pts[i-1],pts[i]));
   const L=c[c.length-1],res=[];let j=1;
   for(let s=0;s<=L;s+=step){
     while(j<pts.length-1&&c[j]<s)j++;
     const f=(s-c[j-1])/((c[j]-c[j-1])||1);
-    res.push({s,lat:pts[j-1][0]+(pts[j][0]-pts[j-1][0])*f,lon:pts[j-1][1]+(pts[j][1]-pts[j-1][1])*f,tun:!!tun[j]});
+    res.push({s,lat:pts[j-1][0]+(pts[j][0]-pts[j-1][0])*f,lon:pts[j-1][1]+(pts[j][1]-pts[j-1][1])*f,tun:!!tun[j],tram:!!(tram&&tram[j])});
   }
   return {res,L};
 }
@@ -359,7 +359,7 @@ function drawProfile(res,stn){
 $('#line').onclick=async()=>{
   try{
     $('#line').disabled=true;$('#lineNB').disabled=true;
-    const rt=shortest(out.ways,out.stations);const {res,L}=resample(rt.pts,25,rt.tun);
+    const rt=shortest(out.ways,out.stations);const {res,L}=resample(rt.pts,25,rt.tun,rt.tram);
     log(`京津線(御陵→びわ湖浜大津):${(L/1000).toFixed(2)} km、${res.length}点`);
     log('標高を取得中…');
     let last=0;
@@ -623,7 +623,7 @@ $('#line').onclick=async()=>{
     }
     log('地形 '+terr.length+'行、建物 '+blds.length+'棟');
     lineOut={line:'京津線',direction:'御陵→びわ湖浜大津',step:25,length:Math.round(L),source:out.source,
-      points:res.map((p,i)=>({o2:o2[i]==null?null:+o2[i].toFixed(1),s:Math.round(p.s),lat:+p.lat.toFixed(6),lon:+p.lon.toFixed(6),z:+p.z.toFixed(1),grade:Math.round(p.g),r:p.r,tun:p.tun?1:0})),stations:stn,terrain:{ds:TS,offs:OFFS,z:terr},buildings:blds,tracks,routes,upRoute,platforms:plats.map(p=>({pts:p.pts,closed:p.closed}))};
+      points:res.map((p,i)=>({o2:o2[i]==null?null:+o2[i].toFixed(1),s:Math.round(p.s),lat:+p.lat.toFixed(6),lon:+p.lon.toFixed(6),z:+p.z.toFixed(1),grade:Math.round(p.g),r:p.r,tun:p.tun?1:0,tr:p.tram?1:0})),stations:stn,terrain:{ds:TS,offs:OFFS,z:terr},buildings:blds,tracks,routes,upRoute,platforms:plats.map(p=>({pts:p.pts,closed:p.closed}))};
     $('#saveLine').disabled=false;
   }catch(err){log('エラー:'+err.message)}
   $('#line').disabled=false;$('#lineNB').disabled=false;noB=false;

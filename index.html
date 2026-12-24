@@ -47,19 +47,19 @@ canvas{display:block}
 .tm-bt{position:absolute;left:.4vh;right:.4vh;bottom:.4vh;display:flex;gap:.3vh}
 .tm-bt span{flex:1;background:#2b62c9;color:#dbe8ff;font-size:.95vh;text-align:center;padding:.3vh 0;white-space:nowrap;overflow:hidden}
 #eb{left:49%;top:58%;width:7.4vh;height:7.4vh;border:0;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ff7a6b,#c2281c 55%,#7d1510);box-shadow:0 .5vh 1vh #000a}
-#ver{position:absolute;right:6vw;top:18vh;font-size:1.6vh;color:#ffffffb0;text-shadow:0 1px 3px #000}
-#warn{position:absolute;left:6vw;top:24vh;font-size:1.9vh;color:#ffb4a8;text-shadow:0 1px 3px #000}
+#ver{position:absolute;right:6vw;top:14.5vh;font-size:1.6vh;color:#ffffffb0;text-shadow:0 1px 3px #000}
+#warn{position:absolute;left:6vw;top:20vh;font-size:1.9vh;color:#ffb4a8;text-shadow:0 1px 3px #000}
 .ap{position:absolute;background:#0c1d36e8;color:#cfe0f5;border-radius:1vh;padding:.8vh 1.4vh;box-shadow:0 .4vh 1.2vh #0006;font-size:1.7vh;line-height:1.35}
 .ap span{color:#8fa6c4;margin-right:1vh}.ap b{font-weight:600;color:#fff;font-variant-numeric:tabular-nums}
-/* ---- 上の案内バー(オリジナルデザイン) ---- */
-#bar{position:absolute;left:0;top:0;width:100%;height:17vh;background:#80ced1;font-family:"Dela Gothic One","Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif;font-weight:900;overflow:hidden;pointer-events:none}
+/* ---- 上の案内バー(京津線旧塗装風) ---- */
+#bar{position:absolute;left:0;top:0;width:100%;height:13.4vh;background:linear-gradient(#80ced1 0 2.5vh,#fff 2.5vh 7.13vh,#ffc800 7.13vh 8.61vh,#fff 8.61vh 10vh,#80ced1 10vh);font-family:"Dela Gothic One","Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif;font-weight:900;overflow:hidden;pointer-events:none}
 #bar>*{position:absolute;white-space:nowrap;line-height:1;transform:translateY(-50%)}
-#bar .bs{color:#fff;font-size:min(3.6vh,1.9vw);-webkit-text-stroke:.55vh #000;paint-order:stroke fill;text-shadow:0 0 .1vh #000}
-#bar .bo{color:#ff7a1a;font-size:min(6vh,3.2vw)}
-#bar .br{color:#ff3b30;font-size:min(6vh,3.2vw)}
+#bar .bs{color:#fff;font-size:min(3.6vh,1.9vw);-webkit-text-stroke:.55vh #000;paint-order:stroke fill}
+#bar .bo{color:#ff7a1a;font-size:min(5.4vh,2.9vw)}
+#bar .br{color:#ff3b30;font-size:min(5.4vh,2.9vw)}
 #bar .ol{color:#fff;font-size:min(3.4vh,1.8vw);-webkit-text-stroke:.45vh #ff3b30;paint-order:stroke fill}
-#bar .bg{color:#ff3b30;font-size:min(6.2vh,3.4vw)}
-#pB{font-style:normal;color:#ff3b30;font-size:min(3.8vh,2vw);border:.45vh solid #ff3b30;padding:.5vh 1vh;box-sizing:content-box;line-height:1}
+#bar .bg{color:#ff3b30;font-size:min(6vh,3.3vw)}
+#pB{font-style:normal;color:#ff3b30;font-size:min(4.4vh,2.3vw);border:.5vh solid #ff3b30;padding:.7vh 1.1vh;line-height:1;background:transparent}
 #tp{left:6vw;top:2vh;min-width:24vh}
 #tp .ar{display:flex;justify-content:space-between;gap:2vh;white-space:nowrap}
 #tp .big b{color:#ffd45c;font-size:2.6vh}
@@ -67,8 +67,8 @@ canvas{display:block}
 #tc b{font-size:3vh}
 #tc i{font-style:normal;background:#d8392b;color:#fff;border-radius:.6vh;padding:.2vh .9vh;font-size:1.6vh}
 #tc small{font-size:1.6vh;color:#9fd0ff}
-#sk{position:absolute;right:6vw;top:27vh;pointer-events:auto;border:0;border-radius:1vh;background:#1d5fa8ee;color:#fff;font-family:inherit;font-size:1.7vh;padding:1vh 1.6vh}
-#pz{position:absolute;right:6vw;top:22vh;pointer-events:auto;border:0;border-radius:1vh;background:#0c1d36e8;color:#cfe0f5;font-family:inherit;font-size:1.7vh;padding:1vh 1.6vh}
+#sk{position:absolute;right:6vw;top:19vh;pointer-events:auto;border:0;border-radius:1vh;background:#1d5fa8ee;color:#fff;font-family:inherit;font-size:1.7vh;padding:1vh 1.6vh}
+#pz{position:absolute;left:1.7%;top:10.2vh;width:10.3%;pointer-events:auto;border:.5vh solid #000;border-radius:0;background:transparent;color:#fff;font-family:"Dela Gothic One","Hiragino Maru Gothic ProN",sans-serif;font-weight:900;font-size:min(3.4vh,1.8vw);-webkit-text-stroke:.45vh #000;paint-order:stroke fill;padding:.6vh 0;line-height:1;text-align:center}
 .tm-tt{position:relative;height:3.7vh}
 .tt{position:absolute;top:0;font-style:normal;font-size:1.25vh;line-height:1.15;white-space:nowrap;transform:translateX(-50%);color:#5fe8ff;text-align:center}
 .tt.p{color:#ff6ee0}.tt sup{font-size:.85vh}
@@ -84,24 +84,26 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:空・天気・飛ぶボタン 12/24</div>
-  <div id="pS" class="ap" style="left:6vw;top:18vh"></div>
+  <div id="ver">版:バー重複を修正 12/25</div>
+  <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
   <div id="msg"></div>
   <div class="pl"></div><div class="pr"></div>
   <div id="bar">
-    <div class="bs" style="left:1.4%;top:3.7vh">この電車は</div>
-    <div class="bo" id="pDst" style="left:3.3%;top:10.4vh"></div>
-    <div class="bs" style="left:38.3%;top:3.7vh">次は</div>
-    <i id="pB" style="left:45.8%;top:3.4vh">停車</i>
-    <div class="br" id="pN" style="left:40.4%;top:10.4vh"></div>
+    <div class="bs" style="left:1.15%;top:4.6vh">勾配</div>
+    <b class="bs" id="pG" style="left:7.55%;top:4.6vh"></b>
+    <div class="bs" style="left:18.5%;top:3.5vh">この電車は</div>
+    <div class="bo" id="pDst" style="left:18.5%;top:9.7vh"></div>
+    <div class="bs" style="left:38.3%;top:3.5vh">次は</div>
+    <i id="pB" style="left:45.7%;top:3.3vh">停車</i>
+    <div class="br" id="pN" style="left:42.7%;top:9.7vh"></div>
     <div class="bs" style="left:57.5%;top:3.2vh">現在時刻</div>
     <b class="bs" id="pC" style="left:66.5%;top:3.2vh"></b>
     <div class="bs" style="left:78.5%;top:3.2vh">停止位置まで</div>
-    <div class="bs" id="pL" style="left:57.5%;top:8.7vh">停車目標</div>
-    <b class="ol" id="pT" style="left:66.5%;top:8.7vh"></b>
-    <b class="bg" id="pD" style="left:78.5%;top:10.2vh"></b>
+    <div class="bs" id="pL" style="left:57.5%;top:8.6vh">停車目標</div>
+    <b class="ol" id="pT" style="left:66.5%;top:8.6vh"></b>
+    <b class="bg" id="pD" style="left:78.5%;top:9.3vh"></b>
   </div>
   <div id="dash">
     <div class="lamps"><span id="lA">ATS</span><span id="lD" class="g">停車</span><span id="lS">信号</span><span id="lO">ドア</span></div>
@@ -1249,7 +1251,8 @@ function updPanels(){
   else{setT('pL','停車目標');setT('pT',t&&t.arr!=null?fmtHMS(t.arr):'--:--:--')}
   setT('pD',t?`${Math.max(0,Math.round(t.tgt-st.s))}m`:'--');
   {const ls=stns[stns.length-1];const nm=ls?(sn(ls.name)==='御陵'&&legList[legNo]&&(legList[legNo].up||legList[legNo].shift)?'太秦天神川':dn(ls)):'';setT('pDst',nm+'行き')}
-  setT('pB','停車');
+  {const gg=gradeAt(st.s);setT('pG',Math.abs(gg)<0.05?'水平':(gg>0?'上':'下')+Math.abs(gg).toFixed(1)+'‰')}
+  setT('pB',(legList[legNo]&&legList[legNo].sig==='shunt'&&t&&/四宮[④⑤]|折返し/.test(t.name))?'運停':'停車');
   const wait=needDoors&&!st.doorDone,sd=cs&&cs.side?(cs.side<0?'左':'右')+'側':'';
   setT('pN',t?dn(t):'終点');
   setT('pS',wait?((st.doorL||st.doorR)?'乗降中 ドアを閉めて下さい':`${sd}のドアを開けて下さい`):(t&&t.side?(t.side<0?'左側':'右側'):'')+`　勾配${g>0?'上り':g<0?'下り':''}${Math.abs(g)}‰`);

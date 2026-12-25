@@ -89,7 +89,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:前照灯・標識灯 12/25</div>
+  <div id="ver">版:御陵の対向列車 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -463,6 +463,8 @@ function startLeg(k){
   stns.forEach(x=>{if(x.tgt==null)x.tgt=x.p1!=null?x.p1-2:x.s;x.tgt=Math.max(0,Math.min(x.tgt,L-3))}); // 停止目標=ホームの進行方向の端の手前2m(路線の終端より手前)
   stns.forEach(x=>{x.plat=''});
   if(g.sig==='main'){const sh=stns.find(x=>x.name==='四宮');if(sh)sh.plat=(g.shift||g.up)?'③':'②';if(g.run&&g.run.rows[0][0]==='四宮'&&!(g.shift||g.up))sh.plat='①'}   // 浜大津行=②、御陵行=③
+  {const go=stns.find(x=>sn(x.name)==='御陵');   // 御陵: 御陵行(太秦天神川方面)は上の階2番線・左開、浜大津行は下の階4番線・右開
+   if(go&&g.sig==='main'){const upDir=!!(g.shift||g.up);go.side=upDir?-1:1;go.plat=upDir?'②':'④'}}
   const allSt=stns.slice();
   if(g.sig==='main'){
     const dir=(g.shift||g.up)?'up':'down',rs=resolveLimits(pts,allSt,dir,g.sOff||0);
@@ -1072,7 +1074,9 @@ function updOpp(){
     m.visible=true;
     const dsg=tr.up?-1:1;
     m.children.forEach((car,i)=>{
-      const p=mainAt(sf-dsg*OFF[i]),off=tr.up?(p.o2||0):0; // 下りは本線(A)、上りは隣の線(B)を走る
+      const sOf=sf-dsg*OFF[i],p=mainAt(sOf),off=tr.up?(p.o2||0):0; // 下りは本線(A)、上りは隣の線(B)を走る
+      // 御陵は上下2階建て(上=2番線・下=4番線)で、データには1本の線路しかない。自分と同じ線路に重なる対向列車は、御陵付近(約110mまで)では隠す
+      car.visible=!(sOf<110&&(tr.up?p.o2==null:!!(g.shift||g.up)));
       const pos=new THREE.Vector3(p.x+p.r.x*off,p.y,p.z+p.r.z*off);
       car.position.copy(pos);
       car.lookAt(pos.clone().addScaledVector(p.t,dsg));

@@ -89,7 +89,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:道路・踏切 12/25</div>
+  <div id="ver">版:建物の除外 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -652,8 +652,21 @@ function windowTexture(){
 function buildings(){
   const B=D.buildings||[];if(!B.length)return;
   const W={p:[],n:[],c:[],u:[],tot:0,uvt:0},Rf={p:[],n:[],c:[],tot:0};
+  // 地下区間(トンネル)の上や出入口の近く、急な斜面にある建物は、実際の景色と合わないので出さない。そのほかは、景色の地面の高さに合わせて置く
+  const tunPts=D.points.filter(p=>p.tun),mainPts=D.points;
+  let skipTun=0,skipSlope=0;
   B.forEach((b,n)=>{
     if(b.p.length<6)return;
+    let cx=0,cy=0;const nv=b.p.length/2;for(let k=0;k<b.p.length;k+=2){cx+=b.p[k];cy+=b.p[k+1]}cx/=nv;cy/=nv;
+    if(tunPts.some(q=>Math.hypot(q.x-cx,q.y-cy)<110)){skipTun++;return}
+    let lo=1e9,hi=-1e9;
+    for(let k=0;k<b.p.length;k+=2){const g=groundZ(b.p[k],b.p[k+1]);if(g==null)continue;const h=g-0.45;lo=Math.min(lo,h);hi=Math.max(hi,h)}
+    if(lo>1e8)return;
+    const gc=(groundZ(cx,cy)??lo+0.45)-0.45;let tz=gc,bd=1e18,gr=0;
+    for(const q of mainPts){const d=(q.x-cx)*(q.x-cx)+(q.y-cy)*(q.y-cy);if(d<bd){bd=d;tz=q.z;gr=q.grade||0}}
+    const steep=Math.abs(gr)>=25;   // 山登りの区間(勾配25‰以上)は、さらに厳しく
+    if(hi-lo>(steep?2.2:3.5)||Math.abs(gc-tz)>(steep?4:14)){skipSlope++;return}   // 斜面が急、または線路と高さが大きく違う
+    b={...b,z:lo,h:b.h+(hi-lo)};
     try{
       let ar=0;for(let k=0;k<b.p.length;k+=2){const k2=(k+2)%b.p.length;ar+=b.p[k]*b.p[k2+1]-b.p[k2]*b.p[k+1]}ar=Math.abs(ar)/2;
       const [wc,rc]=buildingColors(ar,b.h,hash01(n+1),hash01(n+7919),hash01(n+104729));
@@ -672,6 +685,7 @@ function buildings(){
       }
     }catch(e){}
   });
+  console.log('建物: 地下区間の近くで除外 '+skipTun+'棟、斜面などで除外 '+skipSlope+'棟');
   const mkMesh=(T,mat)=>{
     if(!T.p.length)return;
     const g=new THREE.BufferGeometry();

@@ -56,6 +56,10 @@ canvas{display:block}
 .ap{position:absolute;background:#0c1d36e8;color:#cfe0f5;border-radius:1vh;padding:.8vh 1.4vh;box-shadow:0 .4vh 1.2vh #0006;font-size:1.7vh;line-height:1.35}
 .ap span{color:#8fa6c4;margin-right:1vh}.ap b{font-weight:600;color:#fff;font-variant-numeric:tabular-nums}
 /* ---- 上の案内バー(京津線旧塗装風) ---- */
+#rot{position:fixed;left:0;top:0;right:0;bottom:0;z-index:99;background:#0b1620f2;color:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;gap:3vw;text-align:center;font-size:5vw;line-height:1.5;padding:0 8vw;pointer-events:auto}
+#rot .ph{width:14vw;height:24vw;border:.9vw solid #fff;border-radius:2.4vw;animation:rotph 2.4s ease-in-out infinite}
+@keyframes rotph{0%,15%{transform:rotate(0)}55%,100%{transform:rotate(-90deg)}}
+#rot button{font-size:4.4vw;padding:2vw 6vw;border:0;border-radius:2vw;background:#e8f0f4;color:#123;font-family:inherit}
 #bar{position:absolute;left:0;top:0;width:100%;height:13.4vh;background:linear-gradient(#80ced1 0 2.5vh,#fff 2.5vh 7.13vh,#ffc800 7.13vh 8.61vh,#fff 8.61vh 10vh,#80ced1 10vh);font-family:"Dela Gothic One","Hiragino Maru Gothic ProN","Hiragino Sans",sans-serif;font-weight:900;overflow:hidden;pointer-events:none}
 #bar>*{position:absolute;white-space:nowrap;line-height:1;transform:translateY(-50%)}
 #bar .bs{color:#fff;font-size:min(3.6vh,1.9vw);-webkit-text-stroke:.32vh #000;paint-order:stroke fill}
@@ -87,9 +91,10 @@ canvas{display:block}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&display=swap" rel="stylesheet">
 </head>
 <body>
+<div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:建物の除外 12/25</div>
+  <div id="ver">版:横向きの案内 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -209,7 +214,7 @@ function start(d0,sel){
   lampH=lampM=true;setLampBtn();
   rainCv=document.createElement('canvas');rainCv.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none';ren.domElement.after(rainCv);
   {const q=new URLSearchParams(location.search).get('w'),r=Math.random();WX=WXD[q]?q:(r<0.5?'clear':r<0.78?'cloudy':r<0.92?'rain':'fog');envT=-1e9;
-   const v=$('#ver');if(v&&!v.dataset.base)v.dataset.base=v.textContent;if(v)v.innerHTML=v.dataset.base+'<br>'+(DATE_O.getMonth()+1)+'月'+DATE_O.getDate()+'日 '+WXD[WX].lbl}
+   const v=$('#ver');if(v&&!v.dataset.base)v.dataset.base=v.textContent;if(v){v.dataset.day=(DATE_O.getMonth()+1)+'月'+DATE_O.getDate()+'日 '+WXD[WX].lbl;v.dataset.snd='';v.innerHTML=v.dataset.base+'<br>'+v.dataset.day}}
 
   if(D.terrain)terrain();else scene.add(ribbon(0,220,-0.45,0x78946a));
   buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();
@@ -313,7 +318,7 @@ const LIM_ABS={
   up:{from:0,to:3.6,list:[ // 御陵行(びわ湖浜大津から測る)。3.6km以降は上の規則のまま
     [0,15,'浜大津出発'],[0.03,45],[0.83,25,'上栄町出発'],[0.90,30],[1.05,35],[1.95,20],[2.00,45],[2.48,45],[2.55,70],[3.6,45]]},
   down:{from:0,to:null,list:[ // 浜大津行(御陵から測る)。全区間をこの表にする
-    [0,70],[0.7,30],[1.1,70],[1.85,45],[2.15,25],[2.4,55],[3.36,60],[4.78,50],[4.94,70],[5.01,35],[5.39,20],[5.49,70],[6.28,25],[6.81,40],[7.22,15]]}
+    [0,70],[0.8,40],[0.93,70],[1.85,45],[2.15,25],[2.4,55],[3.36,60],[4.78,50],[4.94,70],[5.01,35],[5.39,20],[5.49,70],[6.28,25],[6.81,40],[7.22,15]]}
 };
 function findCurves(pts){
   const cs=[];let a=-1,last=-1,gap=0;
@@ -1219,17 +1224,39 @@ $('#sk').addEventListener('pointerdown',e=>{e.preventDefault();const r=skipRef()
 // ================= 走行音(録音した音を、速度に合わせて鳴らす) =================
 // sound/run_a.wav(追分→四宮の録音)・run_b.wav(大谷→上栄町の録音)は、ずれなく繰り返せるようにつないだ音。stop.wav は、ブレーキで止まるときの音
 let AC=null;const SND={on:true,buf:{},gain:null,cur:null,src:null,rate:0.5,stopPlayed:false,prevV:0};
+SND.err='';
 async function sndLoad(){
   for(const n of ['run_a','run_b','stop']){
     if(SND.buf[n])continue;
-    try{const r=await fetch('sound/'+n+'.wav');SND.buf[n]=await AC.decodeAudioData(await r.arrayBuffer())}catch(e){console.warn('音を読めませんでした',n,e)}
+    try{
+      const r=await fetch('sound/'+n+'.wav');
+      if(!r.ok){SND.err=n+':見つかりません('+r.status+')';continue}
+      const ab=await r.arrayBuffer();
+      SND.buf[n]=await new Promise((ok,ng)=>{const q=AC.decodeAudioData(ab,ok,ng);if(q&&q.then)q.then(ok,ng)});
+    }catch(e){SND.err=n+':読み込み失敗';console.warn('音を読めませんでした',n,e)}
   }
 }
+// iPadのマナーモード(消音スイッチ)でも鳴るように、音の種類を「再生」にして、無音の再生も1回行う
+function sndUnlock(){
+  try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+  try{
+    const a=document.createElement('audio');a.setAttribute('playsinline','');a.loop=true;
+    a.src='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
+    const q=a.play();if(q&&q.catch)q.catch(()=>{});
+  }catch(e){}
+}
+// 音の状態を、右上の版の下に出す(鳴らないときの手がかり)
+setInterval(()=>{
+  const v=$('#ver');if(!v||!v.dataset.base)return;
+  const n=Object.keys(SND.buf).length,txt=AC?`音:${AC.state} 読込${n}/3${SND.err?' '+SND.err:''}${SND.on?'':' 切'}`:'音:未開始(画面をタップ)';
+  if(v.dataset.snd!==txt){v.dataset.snd=txt;v.innerHTML=v.dataset.base+'<br>'+(v.dataset.day||'')+'<br>'+txt}
+},1000);
 function sndInit(){
   if(AC){if(AC.state!=='running')AC.resume();return}
-  try{AC=new (window.AudioContext||window.webkitAudioContext)();SND.gain=AC.createGain();SND.gain.gain.value=0;SND.gain.connect(AC.destination);AC.resume();sndLoad()}catch(e){AC=null}
+  try{AC=new (window.AudioContext||window.webkitAudioContext)();SND.gain=AC.createGain();SND.gain.gain.value=0;SND.gain.connect(AC.destination);AC.resume();sndUnlock();sndLoad()}catch(e){AC=null;SND.err='音を使えません'}
 }
 addEventListener('pointerdown',sndInit,{passive:true});
+document.addEventListener('visibilitychange',()=>{if(AC&&!document.hidden&&AC.state!=='running')AC.resume()});
 $('#swS').addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();SND.on=!SND.on;$('#swS').classList.toggle('on',SND.on)});
 function sndTick(){
   if(!AC||!SND.gain||!st)return;
@@ -1285,7 +1312,15 @@ function roadsBuild(){
 function crossBuild(){
   CROSS=[];
   if(!ROADS||!ROADS.crossings)return;
-  const pts=MAIN.pts,red=new THREE.MeshLambertMaterial({color:0xd8352a}),wht=new THREE.MeshLambertMaterial({color:0xf2f2f0}),gry=new THREE.MeshLambertMaterial({color:0x3d4144});
+  const pts=MAIN.pts;
+  const tex=(n,vert,rep)=>{const cv=document.createElement('canvas');cv.width=cv.height=64;const g=cv.getContext('2d');
+    for(let i=0;i<n;i++){g.fillStyle=i%2?'#1c1c1c':'#f1c40f';vert?g.fillRect(0,i*64/n,64,64/n):g.fillRect(i*64/n,0,64/n,64)}
+    const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(rep[0],rep[1]);return t};
+  const mPole=new THREE.MeshLambertMaterial({map:tex(2,true,[1,5])}),mBlk=new THREE.MeshLambertMaterial({color:0x1b1d1f}),
+        mBuck=new THREE.MeshLambertMaterial({map:tex(5,false,[1,1])});
+  const mArm=len=>new THREE.MeshLambertMaterial({map:tex(2,false,[Math.max(2,Math.round(len/0.45)/2),1])});
+  // 浜大津〜上栄町(併用軌道)に踏切は無いので出さない
+  const kami=MAIN.stations.find(x=>x.name==='上栄町'),sLimit=kami?kami.s-30:1e9;
   for(const c of ROADS.crossings){
     if(c.k!=='lc')continue;
     const z=groundZ(c.x,c.y);if(z==null)continue;
@@ -1294,26 +1329,32 @@ function crossBuild(){
     for(let j=0;j<pts.length-1;j++){const A=pts[j],B=pts[j+1],ex=B.x-A.x,ey=B.y-A.y,l2=ex*ex+ey*ey||1,u=Math.max(0,Math.min(1,((c.x-A.x)*ex+(c.y-A.y)*ey)/l2)),qx=A.x+ex*u-c.x,qy=A.y+ey*u-c.y,d=qx*qx+qy*qy;if(d<bd){bd=d;bj=j;bu=u}}
     if(bd>30*30)continue;
     const A=pts[bj],B=pts[bj+1],tAng=Math.atan2(B.y-A.y,B.x-A.x),cs=A.s+bu*(B.s-A.s);
+    if(cs>sLimit)continue;
     let ang=c.ang;if(ang==null||Math.abs(Math.sin(ang-tAng))<0.5)ang=tAng+Math.PI/2;    // 道路の向きが取れないときは、線路と直角にする
     const dx=Math.cos(ang),dy=Math.sin(ang),nx=-dy,ny=dx,w=c.w||5.5;
     // 踏切の床(線路の上の道路)
     polyRibbon([[c.x-dx*5.5,c.y-dy*5.5,z],[c.x,c.y,z],[c.x+dx*5.5,c.y+dy*5.5,z]],0,w,-0.09,0x3a3a3e);
     const o={cs,z,arms:[],lamps:[],ang:1.35,t:0,on:false};
     for(const sg of [1,-1]){
-      const px=c.x+dx*sg*3.6-nx*sg*(w/2+0.55),py=c.y+dy*sg*3.6-ny*sg*(w/2+0.55);
-      const pole=new THREE.Mesh(new THREE.BoxGeometry(0.14,2.9,0.14),gry);pole.position.set(px,z+1.45,-py);scene.add(pole);
-      // 警報機(×の標識と、赤い灯2つ)
-      const gx=new THREE.Group();gx.position.set(px,z+2.3,-py);gx.rotation.y=Math.atan2(dy,dx);
-      [0.7854,-0.7854].forEach(a=>{const b=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.2,1.2),wht);b.rotation.x=a;gx.add(b)});
+      const px=c.x+dx*sg*3.6-nx*sg*(w/2+0.55),py=c.y+dy*sg*3.6-ny*sg*(w/2+0.55),yaw=Math.atan2(dy,dx);
+      // 支柱(黄黒の縞)
+      const pole=new THREE.Mesh(new THREE.BoxGeometry(0.15,3.0,0.15),mPole);pole.position.set(px,z+1.5,-py);scene.add(pole);
+      // ×の標識(黄色と黒の帯)。道路の側から見える向き
+      const gx=new THREE.Group();gx.position.set(px,z+3.05,-py);gx.rotation.y=yaw;
+      [0.7854,-0.7854].forEach(a=>{const b=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.24,1.5),mBuck);b.rotation.x=a;gx.add(b)});
       scene.add(gx);
-      const gl=new THREE.Group();gl.position.set(px,z+2.75,-py);gl.rotation.y=Math.atan2(dy,dx);
-      for(const q of [-0.32,0.32]){const m=new THREE.Mesh(new THREE.SphereGeometry(0.15,10,8),new THREE.MeshBasicMaterial({color:0x3a0a0a}));m.position.set(0.1,0,q);gl.add(m);o.lamps.push(m)}
+      // 赤い灯2つ(縦に並べる。黒いフード付き)
+      const gl=new THREE.Group();gl.position.set(px,z+2.1,-py);gl.rotation.y=yaw;
+      [0.45,-0.05].forEach(h=>{
+        const hood=new THREE.Mesh(new THREE.BoxGeometry(0.26,0.34,0.34),mBlk);hood.position.set(0.05,h,0);gl.add(hood);
+        const m=new THREE.Mesh(new THREE.SphereGeometry(0.13,12,10),new THREE.MeshBasicMaterial({color:0x3a0a0a}));m.position.set(0.17,h,0);gl.add(m);o.lamps.push(m)});
+      const ind=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.3,0.5),mBlk);ind.position.set(0.05,-0.55,0);gl.add(ind);   // 方向を示す箱
       scene.add(gl);
-      // 遮断機(道路の半分をふさぐ棒)
+      // 遮断機(黄黒の縞の棒、先に赤い灯)
       if(c.bar){
         const len=w/2+0.9,g=new THREE.Group();g.position.set(px,z+1.0,-py);g.rotation.y=Math.atan2(ny*sg,nx*sg);
-        const arm=new THREE.Mesh(new THREE.BoxGeometry(len,0.12,0.1),red);arm.position.x=len/2;g.add(arm);
-        for(let k=0;k<3;k++){const st=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.13,0.11),wht);st.position.x=len*(0.25+0.25*k);g.add(st)}
+        const bm=new THREE.Mesh(new THREE.BoxGeometry(len,0.11,0.1),mArm(len));bm.position.x=len/2;g.add(bm);
+        const tip=new THREE.Mesh(new THREE.SphereGeometry(0.1,10,8),new THREE.MeshBasicMaterial({color:0x3a0a0a}));tip.position.set(len,0.1,0);g.add(tip);o.lamps.push(tip);
         g.rotation.z=1.35;scene.add(g);o.arms.push(g);
       }
     }
@@ -1340,6 +1381,15 @@ function crossTick(){
     const flash=near||o.ang<1.3,ph=Math.floor(now/330)%2;
     o.lamps.forEach((m,i)=>m.material.color.setHex(flash&&(i+ph)%2===0?0xff2a1a:0x3a0a0a));
   }
+}
+
+// スマホを縦向きにしているとき、横向きをすすめる(横向きにすると自動で消える)
+{
+  let skip=false;const el=$('#rot');
+  const chk=()=>{el.style.display=(!skip&&innerHeight>innerWidth*1.05)?'flex':'none'};
+  $('#rotOk').addEventListener('pointerdown',e=>{e.preventDefault();skip=true;chk()});
+  addEventListener('resize',chk);addEventListener('orientationchange',chk);chk();
+  try{if(screen.orientation&&screen.orientation.lock)screen.orientation.lock('landscape').catch(()=>{})}catch(e){}
 }
 
 function draw(){

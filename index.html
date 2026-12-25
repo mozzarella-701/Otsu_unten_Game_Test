@@ -89,7 +89,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:走行音 12/25</div>
+  <div id="ver">版:道路・踏切 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -134,13 +134,14 @@ let STEP=25;
 // ---- 車両・運転の仮設定(800系の実際の諸元に後で差し替え) ----
 const VMAX=70/3.6,A_MAX=3.0/3.6,V_KNEE=40/3.6,B_STEP=0.14,B_EB=1.1;
 const msg=(h)=>{$('#msg').innerHTML=h};
-let D,P=[],T=[],S=[],L=0,LIM=[],LIMR=[],stns=[];
+let D,P=[],T=[],S=[],L=0,LIM=[],LIMR=[],stns=[],ROADS=null,CROSS=[];
 const st={s:0,v:0,pw:0,br:7,eb:false,dwell:0,idx:1,scores:[],ats:0,auto:false,done:false,brkStop:false,doorL:false,doorR:false,openT:0,doorDone:true,doorErr:0,finalWait:false,errs:new Set()};
 
 Promise.all([
   fetch('keishin-line.json?v='+Date.now()).then(r=>{if(!r.ok)throw 0;return r.json()}),
-  fetch('keishin-diagram.json?v='+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null)
-]).then(([d,dg])=>{DIAGRAM=dg;showMenu(d)})
+  fetch('keishin-diagram.json?v='+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null),
+  fetch('keishin-roads.json?v='+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null)
+]).then(([d,dg,rd])=>{DIAGRAM=dg;ROADS=rd;showMenu(d)})
  .catch(()=>msg('keishin-line.json が見つかりません。<br>路線データ作成ページで「路線JSONを保存」して、このフォルダにアップロードしてください。'));
 
 function basis(t){
@@ -211,7 +212,7 @@ function start(d0,sel){
    const v=$('#ver');if(v&&!v.dataset.base)v.dataset.base=v.textContent;if(v)v.innerHTML=v.dataset.base+'<br>'+(DATE_O.getMonth()+1)+'月'+DATE_O.getDate()+'日 '+WXD[WX].lbl}
 
   if(D.terrain)terrain();else scene.add(ribbon(0,220,-0.45,0x78946a));
-  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();
+  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();
   scene.add(ribbon(0,3.6,-0.12,0x8b857b));      // バラスト
   scene.add(ribbon(-0.7175,0.08,0.13,0xc2c6ca));// レール(標準軌1435mm)
   scene.add(ribbon(0.7175,0.08,0.13,0xc2c6ca));
@@ -1237,7 +1238,98 @@ function sndTick(){
   SND.prevV=v;
 }
 
+// ================= 道路と踏切(keishin-roads.json があるとき) =================
+function roadsBuild(){
+  if(!ROADS||!ROADS.roads)return;
+  const pts=MAIN.pts;
+  const near=(x,y,d)=>{const d2=d*d;for(let i=0;i<pts.length;i++){const dx=pts[i].x-x,dy=pts[i].y-y;if(dx*dx+dy*dy<d2)return true}return false};
+  const G={a:{pos:[],idx:[],col:0x4b4e51},b:{pos:[],idx:[],col:0x57595c},c:{pos:[],idx:[],col:0x6a6c68}};
+  const add=(g,run,w)=>{
+    const base=g.pos.length/3;
+    run.forEach((q,i)=>{
+      const a=run[Math.max(0,i-1)],b=run[Math.min(run.length-1,i+1)];let tx=b[0]-a[0],ty=b[1]-a[1];const l=Math.hypot(tx,ty)||1;tx/=l;ty/=l;
+      const z=(groundZ(q[0],q[1])??0)-0.40,nx=-ty*w/2,ny=tx*w/2;
+      g.pos.push(q[0]+nx,z,-(q[1]+ny),q[0]-nx,z,-(q[1]-ny));
+    });
+    for(let i=0;i<run.length-1;i++){const k=base+2*i;g.idx.push(k,k+1,k+2,k+1,k+3,k+2)}
+  };
+  for(const r of ROADS.roads){
+    const p=r.p,pl=[];
+    for(let i=0;i<p.length-2;i+=2){const x0=p[i],y0=p[i+1],x1=p[i+2],y1=p[i+3],n=Math.max(1,Math.ceil(Math.hypot(x1-x0,y1-y0)/10));for(let k=0;k<n;k++)pl.push([x0+(x1-x0)*k/n,y0+(y1-y0)*k/n])}
+    pl.push([p[p.length-2],p[p.length-1]]);
+    let run=[];
+    const flush=()=>{if(run.length>=2)add(G[r.k]||G.c,run,r.w);run=[]};
+    for(const q of pl){if(near(q[0],q[1],170))run.push(q);else flush()}
+    flush();
+  }
+  for(const k in G){
+    const g=G[k];if(!g.idx.length)continue;
+    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(g.pos,3));geo.setIndex(g.idx);geo.computeVertexNormals();
+    scene.add(new THREE.Mesh(geo,new THREE.MeshLambertMaterial({color:g.col,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2})));
+  }
+}
+function crossBuild(){
+  CROSS=[];
+  if(!ROADS||!ROADS.crossings)return;
+  const pts=MAIN.pts,red=new THREE.MeshLambertMaterial({color:0xd8352a}),wht=new THREE.MeshLambertMaterial({color:0xf2f2f0}),gry=new THREE.MeshLambertMaterial({color:0x3d4144});
+  for(const c of ROADS.crossings){
+    if(c.k!=='lc')continue;
+    const z=groundZ(c.x,c.y);if(z==null)continue;
+    // いちばん近い本線の位置(距離sと向き)
+    let bj=0,bd=1e18,bu=0;
+    for(let j=0;j<pts.length-1;j++){const A=pts[j],B=pts[j+1],ex=B.x-A.x,ey=B.y-A.y,l2=ex*ex+ey*ey||1,u=Math.max(0,Math.min(1,((c.x-A.x)*ex+(c.y-A.y)*ey)/l2)),qx=A.x+ex*u-c.x,qy=A.y+ey*u-c.y,d=qx*qx+qy*qy;if(d<bd){bd=d;bj=j;bu=u}}
+    if(bd>30*30)continue;
+    const A=pts[bj],B=pts[bj+1],tAng=Math.atan2(B.y-A.y,B.x-A.x),cs=A.s+bu*(B.s-A.s);
+    let ang=c.ang;if(ang==null||Math.abs(Math.sin(ang-tAng))<0.5)ang=tAng+Math.PI/2;    // 道路の向きが取れないときは、線路と直角にする
+    const dx=Math.cos(ang),dy=Math.sin(ang),nx=-dy,ny=dx,w=c.w||5.5;
+    // 踏切の床(線路の上の道路)
+    polyRibbon([[c.x-dx*5.5,c.y-dy*5.5,z],[c.x,c.y,z],[c.x+dx*5.5,c.y+dy*5.5,z]],0,w,-0.09,0x3a3a3e);
+    const o={cs,z,arms:[],lamps:[],ang:1.35,t:0,on:false};
+    for(const sg of [1,-1]){
+      const px=c.x+dx*sg*3.6-nx*sg*(w/2+0.55),py=c.y+dy*sg*3.6-ny*sg*(w/2+0.55);
+      const pole=new THREE.Mesh(new THREE.BoxGeometry(0.14,2.9,0.14),gry);pole.position.set(px,z+1.45,-py);scene.add(pole);
+      // 警報機(×の標識と、赤い灯2つ)
+      const gx=new THREE.Group();gx.position.set(px,z+2.3,-py);gx.rotation.y=Math.atan2(dy,dx);
+      [0.7854,-0.7854].forEach(a=>{const b=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.2,1.2),wht);b.rotation.x=a;gx.add(b)});
+      scene.add(gx);
+      const gl=new THREE.Group();gl.position.set(px,z+2.75,-py);gl.rotation.y=Math.atan2(dy,dx);
+      for(const q of [-0.32,0.32]){const m=new THREE.Mesh(new THREE.SphereGeometry(0.15,10,8),new THREE.MeshBasicMaterial({color:0x3a0a0a}));m.position.set(0.1,0,q);gl.add(m);o.lamps.push(m)}
+      scene.add(gl);
+      // 遮断機(道路の半分をふさぐ棒)
+      if(c.bar){
+        const len=w/2+0.9,g=new THREE.Group();g.position.set(px,z+1.0,-py);g.rotation.y=Math.atan2(ny*sg,nx*sg);
+        const arm=new THREE.Mesh(new THREE.BoxGeometry(len,0.12,0.1),red);arm.position.x=len/2;g.add(arm);
+        for(let k=0;k<3;k++){const st=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.13,0.11),wht);st.position.x=len*(0.25+0.25*k);g.add(st)}
+        g.rotation.z=1.35;scene.add(g);o.arms.push(g);
+      }
+    }
+    CROSS.push(o);
+  }
+}
+let crossT=0;
+function crossTick(){
+  if(!CROSS.length)return;
+  const now=performance.now(),dt=Math.min(0.1,(now-crossT)/1000);crossT=now;
+  const g=legList[legNo],Sx=MAIN.pts[MAIN.pts.length-1].s,clk=clockNow();
+  let ps=null,dsP=1;
+  if(g&&g.sig==='main'){const up=!!(g.shift||g.up);ps=up?Sx-st.s*(Sx/L):st.s-(g.sOff||0);dsP=up?-1:1}
+  const fr=[];   // 近づく列車: [先頭の位置, 進む向き]
+  if(ps!=null)fr.push([ps,dsP]);
+  if(g&&g.sig==='main')for(const tr of oppTrains){if(clk>=tr.t0&&clk<=tr.t1)fr.push([oppFrontS(tr,clk),tr.up?-1:1])}
+  for(const o of CROSS){
+    let near=false;
+    for(const [s,d] of fr){const da=(o.cs-s)*d;if(da<260&&da>-(TRAIN_LEN+12)){near=true;break}}
+    o.on=near;o.t=near?o.t+dt:0;
+    const target=(near&&o.t>4)?0:1.35;     // 警報が鳴り始めて4秒後に、遮断機が下りる
+    o.ang+=Math.max(-1*dt,Math.min(1*dt,target-o.ang));
+    o.arms.forEach(a=>{a.rotation.z=o.ang});
+    const flash=near||o.ang<1.3,ph=Math.floor(now/330)%2;
+    o.lamps.forEach((m,i)=>m.material.color.setHex(flash&&(i+ph)%2===0?0xff2a1a:0x3a0a0a));
+  }
+}
+
 function draw(){
+  crossTick();
   sndTick();
   envTick();rainFx();
   {const b=$('#sk'),on=!!skipRef();if(b.style.display!==(on?'':'none'))b.style.display=on?'':'none'}

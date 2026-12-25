@@ -22,7 +22,7 @@ th,td{text-align:left;padding:4px 10px 4px 0;border-bottom:1px solid var(--line)
 <body>
 <h1>大津線 データ確認</h1>
 <p>OpenStreetMapの線路・駅と、国土地理院の標高が取得できるかを確認します。出典:© OpenStreetMap contributors、国土地理院。</p>
-<button id="go">データを取得</button><button id="save" disabled>JSONを保存</button><button id="line" disabled>京津線をつなぐ</button><button id="lineNB" disabled>建物なしでつなぐ</button><button id="saveLine" disabled>路線JSONを保存</button>
+<button id="go">データを取得</button><button id="save" disabled>JSONを保存</button><button id="line" disabled>京津線をつなぐ</button><button id="lineNB" disabled>建物なしでつなぐ</button><button id="saveLine" disabled>路線JSONを保存</button><br><button id="roads">道路・踏切を取得(keishin-line.jsonを選ぶ)</button><button id="saveRoads" disabled>道路・踏切JSONを保存</button><input type="file" id="lineFile" accept=".json" style="display:none">
 <div id="log"></div>
 <canvas id="prof" width="1000" height="300"></canvas>
 <canvas id="map" width="1000" height="680"></canvas>
@@ -639,6 +639,74 @@ $('#save').onclick=()=>{
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'}));
   a.download='otsu-osm-raw.json';a.click();
+};
+
+// ===== 道路と踏切(路線データとは別に取得して、keishin-roads.json に保存する) =====
+let roadsOut=null,RC={};try{RC=JSON.parse(localStorage.getItem('otsuR')||'{}')}catch(e){}
+$('#roads').onclick=()=>{ if(lineOut){runRoads(lineOut.points)} else $('#lineFile').click() };
+$('#lineFile').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{const j=JSON.parse(await f.text());runRoads(j.points)}catch(err){log('読み込めませんでした: '+err.message)}
+  e.target.value='';
+};
+async function runRoads(pts){
+  $('#roads').disabled=true;$('#saveRoads').disabled=true;$('#log').textContent='';
+  try{
+    const lat0=pts[0].lat,lon0=pts[0].lon,n=pts.length,CH=30;
+    const XY=pts.map(p=>[(p.lon-lon0)*Math.cos(lat0*RAD)*RAD*R,(p.lat-lat0)*RAD*R]);
+    const ways=new Map(),nodes=new Map();
+    for(let a=0,k=0;a<n;a+=CH,k++){
+      log('道路・踏切 '+(k+1)+'/'+Math.ceil(n/CH));
+      let els=RC[k];
+      if(els)log('  (前回取得済み)');
+      else{
+        let s0=1e9,s1=-1e9,w0=1e9,w1=-1e9;
+        for(let i=a;i<Math.min(n,a+CH+1);i++){const q=pts[i];s0=Math.min(s0,q.lat);s1=Math.max(s1,q.lat);w0=Math.min(w0,q.lon);w1=Math.max(w1,q.lon)}
+        const m=0.0018,bb=[s0-m,w0-m*1.2,s1+m,w1+m*1.2].map(v=>v.toFixed(5)).join(',');
+        const q=`[out:json][timeout:40];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|pedestrian|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"](${bb});node["railway"~"^(level_crossing|crossing)$"](${bb}););out geom;`;
+        els=(await overpass(q,2)).elements;
+        try{RC[k]=els;localStorage.setItem('otsuR',JSON.stringify(RC))}catch(e){}
+      }
+      for(const e of els){
+        if(e.type==='way'&&e.geometry&&e.geometry.length>=2)ways.set(e.id,e);
+        else if(e.type==='node')nodes.set(e.id,e);
+      }
+    }
+    // 線路から150m以内の道路だけ残す
+    const near=(x,y,d)=>{const d2=d*d;for(let i=0;i<n;i++){const dx=XY[i][0]-x,dy=XY[i][1]-y;if(dx*dx+dy*dy<d2)return true}return false};
+    const cls=h=>/^(motorway|trunk|primary|secondary)(_link)?$/.test(h)?['a',8]:/^(tertiary|unclassified|residential)(_link)?$/.test(h)?['b',5.5]:['c',3.5];
+    const roads=[];
+    for(const e of ways.values()){
+      const t=e.tags||{};
+      if(t.tunnel&&t.tunnel!=='no'||t.bridge&&t.bridge!=='no')continue;
+      const p=[];let ok=false;
+      for(const g of e.geometry){const x=(g.lon-lon0)*Math.cos(lat0*RAD)*RAD*R,y=(g.lat-lat0)*RAD*R;p.push(+x.toFixed(1),+y.toFixed(1));if(!ok&&near(x,y,150))ok=true}
+      if(!ok)continue;
+      const [k,w]=cls(t.highway),lw=parseFloat(t.width);
+      roads.push({k,w:lw>0&&lw<30?lw:w,p});
+    }
+    // 踏切: 位置と、その点を通る道路の向き
+    const crossings=[];
+    for(const e of nodes.values()){
+      const x=(e.lon-lon0)*Math.cos(lat0*RAD)*RAD*R,y=(e.lat-lat0)*RAD*R;
+      if(!near(x,y,40))continue;
+      const t=e.tags||{};let ang=null,rw=5.5;
+      for(const w of ways.values()){
+        const g=w.geometry,i=g.findIndex(q=>Math.abs(q.lat-e.lat)<2e-7&&Math.abs(q.lon-e.lon)<2e-7);
+        if(i>=0){const a=g[Math.max(0,i-1)],b=g[Math.min(g.length-1,i+1)];ang=Math.atan2((b.lat-a.lat)*RAD*R,(b.lon-a.lon)*Math.cos(lat0*RAD)*RAD*R);rw=cls((w.tags||{}).highway)[1];break}
+      }
+      crossings.push({x:+x.toFixed(1),y:+y.toFixed(1),k:t.railway==='level_crossing'?'lc':'ped',ang:ang==null?null:+ang.toFixed(3),w:rw,bar:/full|half|yes/.test(t['crossing:barrier']||'')?1:0});
+    }
+    roadsOut={source:'© OpenStreetMap contributors',origin:{lat:lat0,lon:lon0},roads,crossings};
+    log('道路 '+roads.length+'本(頂点 '+roads.reduce((a,r)=>a+r.p.length/2,0)+')、踏切 '+crossings.filter(c=>c.k==='lc').length+'か所、歩行者用の横断 '+crossings.filter(c=>c.k!=='lc').length+'か所');
+    $('#saveRoads').disabled=false;log('完了。「道路・踏切JSONを保存」を押してください');
+  }catch(err){log('エラー:'+err.message)}
+  $('#roads').disabled=false;
+}
+$('#saveRoads').onclick=()=>{
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(roadsOut)],{type:'application/json'}));
+  a.download='keishin-roads.json';a.click();
 };
 </script>
 </body>

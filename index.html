@@ -89,7 +89,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:上栄町の停止位置 12/25</div>
+  <div id="ver">版:四宮出庫→御陵 停止位置 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -427,6 +427,31 @@ function shin1(d0,main,rt){
     return {pre:shuntLegs(rt,'out').slice(0,rt.legs.length-2),approach,main:{pts:hyb,stations:stn,step:25,vmax:70,shift:false,hyb:true,sOff:delta,sig:'main'}};
   }catch(e){console.warn('四宮①の経路づくりに失敗',e);return null}
 }
+// 四宮始発の御陵行: 出庫の最後(ホームの東の端)から、上りの四宮の停止位置(ホームの西の端)まで線路をつなぎ、ホームに停まるようにする
+function extendOutToStop(outLegs,gm){
+  try{
+    const last=outLegs[outLegs.length-1],sh=gm.stations.find(x=>x.name==='四宮');if(!last||!sh)return;
+    const tgt=sh.tgt!=null?sh.tgt:(sh.p1!=null?sh.p1-2:sh.s);
+    const E=last.pts[last.pts.length-1],gp=gm.pts;
+    let iE=0,bd=1e9;gp.forEach((p,i)=>{const d=Math.hypot(p.x-E.x,p.y-E.y);if(d<bd){bd=d;iE=i}});
+    let iT=0,bt=1e9;gp.forEach((p,i)=>{const d=Math.abs(p.s-tgt);if(d<bt){bt=d;iT=i}});
+    if(iT<=iE||bd>25)return;
+    const poly=[{x:E.x,y:E.y,z:E.z,s:0}].concat(gp.slice(iE+1,iT+1).map(p=>({x:p.x,y:p.y,z:p.z,s:0})));
+    for(let i=1;i<poly.length;i++)poly[i].s=poly[i-1].s+Math.hypot(poly[i].x-poly[i-1].x,poly[i].y-poly[i-1].y);
+    const tot=poly[poly.length-1].s,stp=last.step||5,S0=E.s,ext=[];
+    let k=0;
+    for(let d=stp;d<=tot+0.01;d+=stp){
+      while(k<poly.length-2&&poly[k+1].s<d)k++;
+      const a=poly[k],b=poly[k+1],f=(d-a.s)/((b.s-a.s)||1);
+      ext.push({...E,x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,z:a.z+(b.z-a.z)*f,s:S0+d,grade:0,r:null,tun:0});
+    }
+    if(!ext.length)return;
+    last.pts=last.pts.concat(ext);
+    const Lr=last.pts[last.pts.length-1].s;
+    last.stations[last.stations.length-1]={...last.stations[last.stations.length-1],s:Lr,tgt:Lr-0.5};
+    last.slow={from:Lr-70,to:Lr+1,v:15};
+  }catch(e){console.warn('出庫の延長に失敗',e)}
+}
 function selectRoute(d0,main,sel){
   const flip=a=>{const Sx=a[a.length-1].s;return a.map((_,k)=>{const p=a[a.length-1-k];return {...p,s:Sx-p.s,grade:-p.grade}})};
   trainNo=sel.run?sel.run.id+(sel.run.note?' '+sel.run.note.replace(/\s*[入出]庫\S*/g,''):''):(sel.k==='down'||sel.k==='up')?'':'';
@@ -450,7 +475,7 @@ function selectRoute(d0,main,sel){
     const hy=(rw[0][0]==='四宮'&&sel.k==='down')?shin1(d0,main,rt):null;
     if(hy){hy.main.run=sel.run;legList.push(...hy.pre,hy.approach,hy.main)}
     else{
-      if(rw[0][0]==='四宮')legList.push(...shuntLegs(rt,'out'));
+      if(rw[0][0]==='四宮'){const ol=shuntLegs(rt,'out');if(sel.k==='up')extendOutToStop(ol,mainLegs[0]);legList.push(...ol)}
       legList.push(...mainLegs);
     }
     if(rw[rw.length-1][0]==='四宮')legList.push(...shuntLegs(rt,'in'));

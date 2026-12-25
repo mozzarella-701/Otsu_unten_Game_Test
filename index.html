@@ -89,7 +89,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:御陵の対向列車 12/25</div>
+  <div id="ver">版:上栄町の停止位置 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -167,9 +167,30 @@ function label(text){
 
 let scene,cam,ren,hemi,sunL,head,head2,lampH=true,lampM=true,rainCv,WX='clear',envT=-1e9;
 function mkT(){return P.map((_,i)=>P[Math.min(i+1,P.length-1)].clone().sub(P[Math.max(i-1,0)]).normalize())}
+// 上栄町は上りと下りのホームがずれている。OSMのホームの位置から、下り(進行方向の左のホーム)と上り(右のホーム)の停止位置を決め直す
+function fixKami(d0,main){
+  try{
+    const sk=d0.stations.find(x=>x.name==='上栄町');if(!sk||!d0.platforms)return;
+    const proj=(x,y)=>{let b=null;for(let i=0;i<main.length-1;i++){const a=main[i],c=main[i+1],dx=c.x-a.x,dy=c.y-a.y,l2=dx*dx+dy*dy||1,f=Math.max(0,Math.min(1,((x-a.x)*dx+(y-a.y)*dy)/l2)),px=a.x+dx*f,py=a.y+dy*f,dd=Math.hypot(px-x,py-y);if(!b||dd<b.d){const l=Math.sqrt(l2);b={d:dd,s:a.s+(c.s-a.s)*f,lat:((x-px)*dy-(y-py)*dx)/l}}}return b};
+    const L=[],R=[];
+    d0.platforms.forEach(pl=>{
+      const q=pl.pts.map(t=>proj(t[0],t[1])),s0=Math.min(...q.map(v=>v.s)),s1=Math.max(...q.map(v=>v.s)),l0=Math.min(...q.map(v=>v.lat)),l1=Math.max(...q.map(v=>v.lat));
+      if(Math.abs((s0+s1)/2-sk.s)>120||Math.max(Math.abs(l0),Math.abs(l1))>20)return;
+      if(l1<0)L.push({s0,s1});else if(l0>0)R.push({s0,s1});
+    });
+    if(!L.length||!R.length)return;
+    sk.stopDown=Math.max(...L.map(v=>v.s1))-2;          // 下り(左のホーム)は、そのホームの東の端の手前
+    sk.stopUp=Math.min(...R.map(v=>v.s0))+2;            // 上り(右のホーム)は、そのホームの西の端の手前
+    sk.tgt=sk.stopDown;
+    const at=s=>{let i=0;while(i<main.length-2&&main[i+1].s<s)i++;const a=main[i],c=main[i+1],f=(s-a.s)/((c.s-a.s)||1);return {x:a.x+(c.x-a.x)*f,y:a.y+(c.y-a.y)*f}};
+    const u=d0.upRoute,us=u&&u.stations.find(x=>x.name==='上栄町');
+    if(us){const m=at(sk.stopUp);let bi=0,bd=1e9;u.points.forEach((p,i)=>{const dd=Math.hypot(p.x-m.x,p.y-m.y);if(dd<bd){bd=dd;bi=i}});us.tgt=u.points[bi].s}
+  }catch(e){console.warn('上栄町の停止位置の修正に失敗',e)}
+}
 function start(d0,sel){
   const p0=d0.points[0];
   const main=d0.points.map(p=>({...p,x:(p.lon-p0.lon)*Math.cos(p0.lat*RAD)*RAD*RE,y:(p.lat-p0.lat)*RAD*RE}));
+  fixKami(d0,main);
   D={...d0,points:main};MAIN={pts:main,terr:d0.terrain,stations:d0.stations};
   if(!D.terrain)$('#warn').textContent='景色データなし:路線データ(keishin-line.json)が古いままです';
   // ---- 1) 景色は常に「下り方向の本線」を基準に作る ----
@@ -417,7 +438,7 @@ function selectRoute(d0,main,sel){
     legList.push({pts:u.points.map(p=>({...p})),stations:u.stations.map(x=>({...x})),step:25,vmax:70,shift:false,up:true,sig:'main',run:sel.run});
   }else if(sel.k==='up'){
     const Sx=main[main.length-1].s;
-    legList.push({pts:flip(main),stations:d0.stations.map(x=>({...x,s:Sx-x.s,p0:x.p1!=null?Sx-x.p1:null,p1:x.p0!=null?Sx-x.p0:null,side:x.side?-1:0})),step:25,vmax:70,shift:true,sig:'main',run:sel.run});
+    legList.push({pts:flip(main),stations:d0.stations.map(x=>({...x,s:Sx-x.s,p0:x.p1!=null?Sx-x.p1:null,p1:x.p0!=null?Sx-x.p0:null,side:x.side?-1:0,tgt:x.stopUp!=null?Sx-x.stopUp:undefined})),step:25,vmax:70,shift:true,sig:'main',run:sel.run});
   }else{
     legList=shuntLegs(sel.r,sel.k);
   }
@@ -1028,7 +1049,7 @@ function mainAt(s){
 function stopS(name,up){
   const L0=MAIN.pts[MAIN.pts.length-1].s,x=MAIN.stations.find(s=>sn(s.name)===name);
   if(!x)return null;
-  const v=x.p1!=null?(up?x.p0+2:x.p1-2):x.s;
+  const v=x.p1!=null?(up?(x.stopUp!=null?x.stopUp:x.p0+2):(x.stopDown!=null?x.stopDown:x.p1-2)):x.s;
   return Math.max(3,Math.min(L0-3,v));
 }
 // 自分と同じダイヤの、反対向きの列車を全部拾って、時刻ごとの先頭位置の折れ線にする

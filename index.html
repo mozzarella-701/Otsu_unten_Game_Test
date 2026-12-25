@@ -24,6 +24,10 @@ canvas{display:block}
 .sl{font-size:2vh}.sv{font-size:7vh;font-weight:700;line-height:1}.sv.warn{color:#ff6b5c}.sa{font-size:1.9vh}
 .nm{font-size:3.6vh;font-weight:700;color:#fff}.gr{font-size:2vh;color:#9ec3e6}
 .lamps{left:11%;top:14%;display:flex;flex-direction:column;gap:.8vh}
+.swt{position:absolute;left:10.5%;top:67%;display:flex;flex-direction:column;gap:.8vh;z-index:3}
+.swt button{display:flex;align-items:center;gap:1vh;padding:.7vh 1.5vh;font-size:1.8vh;border:0;border-radius:.6vh;background:#2a2320;color:#b9aca2;font-family:inherit}
+.swt button i{width:1.3vh;height:1.3vh;border-radius:50%;background:#3a3430}
+.swt button.on{background:#3a4a62;color:#fff}.swt button.on i{background:#ffe9a0;box-shadow:0 0 1vh #ffe9a0}
 .lamps span{display:block;padding:.5vh 1.6vh;font-size:1.9vh;border-radius:.6vh;background:#2a2320;color:#6b5a50}
 .lamps span.on{background:#e8742a;color:#fff}.lamps span.g.on{background:#2fa35a}
 .slot{width:9vh;touch-action:none}
@@ -85,7 +89,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:出庫情報ボタンを戻す 12/25</div>
+  <div id="ver">版:前照灯・標識灯 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -108,6 +112,7 @@ canvas{display:block}
   </div>
   <div id="dash">
     <div class="lamps"><span id="lA">ATS</span><span id="lD" class="g">停車</span><span id="lS">信号</span><span id="lO">ドア</span></div>
+    <div class="swt"><button id="swH" class="on"><i></i>前照灯</button><button id="swM" class="on"><i></i>標識灯</button></div>
     <svg class="g1" id="g1" viewBox="-50 -50 100 100"></svg>
     <svg class="g2" id="g2" viewBox="-50 -50 100 100"></svg>
     <div class="scr" id="scr1"></div>
@@ -160,7 +165,7 @@ function label(text){
   const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));sp.scale.set(8,2,1);return sp;
 }
 
-let scene,cam,ren,hemi,sunL,head,rainCv,WX='clear',envT=-1e9;
+let scene,cam,ren,hemi,sunL,head,head2,lampH=true,lampM=true,rainCv,WX='clear',envT=-1e9;
 function mkT(){return P.map((_,i)=>P[Math.min(i+1,P.length-1)].clone().sub(P[Math.max(i-1,0)]).normalize())}
 function start(d0,sel){
   const p0=d0.points[0];
@@ -177,7 +182,9 @@ function start(d0,sel){
   ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.setSize(innerWidth,innerHeight);document.body.prepend(ren.domElement);
   addEventListener('resize',()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()});
   // 夜用の前照灯(カメラに付ける)と、雨の重ね描き用キャンバス、天気の抽選
-  scene.add(cam);head=new THREE.SpotLight(0xfff2d0,0,140,0.5,0.5,1);head.position.set(0,-0.6,0);cam.add(head);head.target.position.set(0,-1.5,-30);cam.add(head.target);
+  scene.add(cam);head=new THREE.SpotLight(0xfff2d0,0,230,0.55,0.55,1);head.position.set(0,-0.6,0);cam.add(head);head.target.position.set(0,-2,-40);cam.add(head.target);
+  head2=new THREE.SpotLight(0xfff0d8,0,30,1.1,0.8,1);head2.position.set(0,-0.5,0);cam.add(head2);head2.target.position.set(0,-2.4,-12);cam.add(head2.target);   // 標識灯(近くを広く照らす)
+  lampH=lampM=true;setLampBtn();
   rainCv=document.createElement('canvas');rainCv.style.cssText='position:fixed;left:0;top:0;width:100%;height:100%;pointer-events:none;display:none';ren.domElement.after(rainCv);
   {const q=new URLSearchParams(location.search).get('w'),r=Math.random();WX=WXD[q]?q:(r<0.5?'clear':r<0.78?'cloudy':r<0.92?'rain':'fog');envT=-1e9;
    const v=$('#ver');if(v&&!v.dataset.base)v.dataset.base=v.textContent;if(v)v.innerHTML=v.dataset.base+'<br>'+(DATE_O.getMonth()+1)+'月'+DATE_O.getDate()+'日 '+WXD[WX].lbl}
@@ -280,6 +287,12 @@ const LIM_RULES={
   ['whole','上栄町',-450,25,'国道離別地点を全車両が通過(位置は仮)'],['at','上栄町',70,25,'御陵方面ホームを通過'],
   ['tram',15,'上栄町',150],['curveEnd',70],['lastCurve',15]]
 };
+const LIM_ABS={
+  up:{from:0,to:3.6,list:[ // 御陵行(びわ湖浜大津から測る)。3.6km以降は上の規則のまま
+    [0,15,'浜大津出発'],[0.03,45],[0.83,25,'上栄町出発'],[0.90,30],[1.05,35],[1.95,20],[2.00,45],[2.48,45],[2.55,70],[3.6,45]]},
+  down:{from:0,to:null,list:[ // 浜大津行(御陵から測る)。全区間をこの表にする
+    [0,70],[0.7,30],[1.1,70],[1.85,45],[2.15,25],[2.4,55],[3.36,60],[4.78,50],[4.94,70],[5.01,35],[5.39,20],[5.49,70],[6.28,25],[6.81,40],[7.22,15]]}
+};
 function findCurves(pts){
   const cs=[];let a=-1,last=-1,gap=0;
   const close=()=>{if(a>=0&&(last-a>=1||Math.abs(pts[a].r)<=150)){let rm=1e9;for(let i=a;i<=last;i++)rm=Math.min(rm,Math.abs(pts[i].r));cs.push({s:pts[a].s,e:pts[last].s+12,rmin:rm})}a=-1;gap=0};
@@ -289,12 +302,13 @@ function findCurves(pts){
   });
   close();return cs;
 }
-function resolveLimits(pts,all,dir){
+function resolveLimits(pts,all,dir,off){
+  off=off||0;
   const n=pts.length,Ls=pts[n-1].s,st=nm=>all.find(x=>sn(x.name)===nm);
   const runs=f=>{const r=[];let a=-1;pts.forEach((p,i)=>{if(f(p)){if(a<0)a=i}else if(a>=0){r.push({s:pts[a].s,e:pts[i-1].s+12});a=-1}});if(a>=0)r.push({s:pts[a].s,e:Ls});return r};
   const curves=findCurves(pts),tun=runs(p=>p.tun),tram=runs(p=>p.tr);
   const under=tun.filter(t=>t.s<=300||t.e>=Ls-300),mids=tun.filter(t=>!(t.s<=300||t.e>=Ls-300));   // 御陵側の地下 / 途中のトンネル(大谷付近)
-  const ev=[],unresolved=[];let cur=0;
+  let ev=[];const unresolved=[];let cur=0;
   const add=(pos,v,why)=>{pos=Math.max(cur,Math.min(Ls,pos));ev.push({pos,v,why});cur=pos};
   const nc=from=>curves.find(c=>c.e>from+1);
   for(const r of LIM_RULES[dir]){
@@ -315,6 +329,13 @@ function resolveLimits(pts,all,dir){
     else if(k==='tunnelEntry'){t=under.filter(t=>t.e>=Ls-300).pop();add((t?t.s:Ls-250)+r[2],r[1],'地下に入る所'+(t?'':'(位置は仮)'))}
     else if(k==='tram'){t=tram.find(t=>t.e>cur);if(t)add(t.s,r[1],'併用軌道に入る所');else{x=st(r[2]);x?add(x.tgt+r[3],r[1],'併用軌道に入る所(位置は仮)'):unresolved.push(r)}}
     else if(k==='lastCurve'){c=curves.filter(c=>c.e>cur).pop();c?add(c.s,r[1],'最後のカーブ'):unresolved.push(r)}
+  }
+  // 指定の位置の表で置き換える(km → m。四宮①発の経路は、本線の距離との差 off を足す)
+  const AB=LIM_ABS[dir];
+  if(AB){
+    const lo=AB.from*1000+off,hi=AB.to==null?1e12:AB.to*1000+off;
+    ev=ev.filter(e=>e.pos<lo||e.pos>=hi).concat(AB.list.map(q=>({pos:Math.max(0,Math.min(Ls,q[0]*1000+off)),v:q[1],why:q[2]||'指定の制限速度'})));
+    ev.sort((a,b)=>a.pos-b.pos);
   }
   // 位置ごとの制限(生の値)
   const raw=pts.map(p=>{let v=BASE_LIM;for(const e of ev){if(p.s>=e.pos)v=e.v;else break}return v});
@@ -382,7 +403,7 @@ function shin1(d0,main,rt){
     const ap=f1.slice(0,iStop+1).map(p=>({...p,s:p.s-f1[0].s})),Lr=ap[ap.length-1].s;
     const fromNm=rt.legs.length>=3?'四宮④':rt.toName;
     const approach={pts:ap,stations:[{name:fromNm,s:0,tgt:0},{name:'四宮①',s:Lr,tgt:Lr-0.5}],step:rt.step,vmax:rt.vmax,slow:{from:Lr-80,to:Lr+1,v:15},shift:false,sig:'shunt'};
-    return {pre:shuntLegs(rt,'out').slice(0,rt.legs.length-2),approach,main:{pts:hyb,stations:stn,step:25,vmax:70,shift:false,hyb:true,sig:'main'}};
+    return {pre:shuntLegs(rt,'out').slice(0,rt.legs.length-2),approach,main:{pts:hyb,stations:stn,step:25,vmax:70,shift:false,hyb:true,sOff:delta,sig:'main'}};
   }catch(e){console.warn('四宮①の経路づくりに失敗',e);return null}
 }
 function selectRoute(d0,main,sel){
@@ -444,7 +465,7 @@ function startLeg(k){
   if(g.sig==='main'){const sh=stns.find(x=>x.name==='四宮');if(sh)sh.plat=(g.shift||g.up)?'③':'②';if(g.run&&g.run.rows[0][0]==='四宮'&&!(g.shift||g.up))sh.plat='①'}   // 浜大津行=②、御陵行=③
   const allSt=stns.slice();
   if(g.sig==='main'){
-    const dir=(g.shift||g.up)?'up':'down',rs=resolveLimits(pts,allSt,dir);
+    const dir=(g.shift||g.up)?'up':'down',rs=resolveLimits(pts,allSt,dir,g.sOff||0);
     LIM=rs.lim;LIMR=rs.raw;
     if(new URLSearchParams(location.search).get('debug')==='lim')showLimReport(rs,pts,allSt,dir);
   }else LIMR=LIM;
@@ -984,6 +1005,10 @@ function makeTrainModel(tr){
       const fc=cached('f'+tr.dest+nums[d.cab==='L'?0:3],()=>texOf(frontCanvas(tr.dest,DEST_EN[tr.dest]||'',nums[d.cab==='L'?0:3])));
       const fp=new THREE.Mesh(new THREE.PlaneGeometry(2.5,3.39),new THREE.MeshBasicMaterial({map:fc,transparent:true,alphaTest:0.4}));
       fp.position.set(0,0.1+1.695,d.cab==='L'?half+0.02:-half-0.02);if(d.cab==='R')fp.rotation.y=Math.PI;car.add(fp);
+      // 前照灯(大)と標識灯(小)。位置は仮
+      [[-0.9,1.05,0.2,0xffffff],[0.9,1.05,0.2,0xffffff],[-0.9,1.42,0.11,0xfff0b8],[0.9,1.42,0.11,0xfff0b8]].forEach(([x,y,r,c])=>{
+        const lm=new THREE.Mesh(new THREE.CircleGeometry(r,16),new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide}));
+        lm.position.set(x,y,d.cab==='L'?half+0.05:-half-0.05);if(d.cab==='R')lm.rotation.y=Math.PI;car.add(lm)});
     }else{ // 中間車の連結面(幌)
       [half+0.02,-half-0.02].forEach((z,j)=>{const h=bx(2.0,2.3,0.12,0x14342b);h.position.set(0,FLOOR+1.2,z+(j?-0.06:0.06));car.add(h)});
     }
@@ -1082,8 +1107,12 @@ function applyEnv(clk){
   sunL.position.set(Math.sin(sp.az)*ce*100,Math.max(2,Math.sin(sp.el*Math.PI/180)*100),-Math.cos(sp.az)*ce*100);
   sunL.intensity=0.8*smooth(-1,12,e)*w.sun;
   sunL.color.setRGB(1,0.72+0.28*smooth(0,20,e),0.5+0.5*smooth(0,25,e));
-  head.intensity=(1-k)*1.4;
+  head.intensity=lampH?0.35+1.9*(1-k):0;
+  head2.intensity=lampM?0.2+0.6*(1-k):0;
 }
+function setLampBtn(){$('#swH').classList.toggle('on',lampH);$('#swM').classList.toggle('on',lampM)}
+$('#swH').addEventListener('pointerdown',e=>{e.preventDefault();lampH=!lampH;setLampBtn();envT=-1e9});
+$('#swM').addEventListener('pointerdown',e=>{e.preventDefault();lampM=!lampM;setLampBtn();envT=-1e9});
 function envTick(){const c=clockNow();if(Math.abs(c-envT)>20){envT=c;applyEnv(c)}}
 const rainDrops=Array.from({length:170},()=>({x:Math.random(),y:Math.random(),l:0.02+Math.random()*0.03,s:0.012+Math.random()*0.012}));
 function rainFx(){

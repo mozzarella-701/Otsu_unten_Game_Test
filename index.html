@@ -94,7 +94,7 @@ canvas{display:block}
 <div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:横向きの案内 12/25</div>
+  <div id="ver">版:乗務員行路 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -476,48 +476,98 @@ function cleanO2(main,d0){
   const med=v[Math.floor(v.length/2)];
   return main.map(p=>(p.o2!=null&&p.s>=lo&&p.s<=hi&&Math.abs(p.o2-med)>0.75)?{...p,o2:med}:p);
 }
+// ---- 1区間(1本の列車、または途中駅から/まで)の走行を組み立てる: 四宮始発なら出庫、四宮止まりなら入庫を、前後に付ける ----
+function mainLeg(d0,main,kind,run){
+  const flip=a=>{const Sx=a[a.length-1].s;return a.map((_,k)=>{const p=a[a.length-1-k];return {...p,s:Sx-p.s,grade:-p.grade}})};
+  const tn=run?run.id+(run.note?' '+run.note.replace(/\s*[入出]庫\S*/g,''):''):'';
+  if(kind==='down')return {pts:main,stations:d0.stations.map(x=>({...x})),step:25,vmax:70,shift:false,sig:'main',run,trainNo:tn};
+  if(d0.upRoute&&!upOnWrongSide(d0.upRoute,main)){   // 上り専用の経路(実際の線路だけをたどる)
+    const u=d0.upRoute;
+    return {pts:u.points.map(p=>({...p})),stations:u.stations.map(x=>({...x})),step:25,vmax:70,shift:false,up:true,sig:'main',run,trainNo:tn};
+  }
+  const mc=cleanO2(main,d0),Sx=mc[mc.length-1].s;
+  return {pts:flip(mc),stations:d0.stations.map(x=>({...x,s:Sx-x.s,p0:x.p1!=null?Sx-x.p1:null,p1:x.p0!=null?Sx-x.p0:null,side:x.side?-1:0,tgt:x.stopUp!=null?Sx-x.stopUp:undefined})),step:25,vmax:70,shift:true,sig:'main',run,trainNo:tn};
+}
+function buildSeg(d0,main,kind,run,rt,opt){
+  const ml=mainLeg(d0,main,kind,run),legs=[];
+  if(!run||!rt)return [ml];
+  const rw=run.rows,startShin=opt.out&&rw[0][0]==='四宮',endShin=opt.in&&rw[rw.length-1][0]==='四宮';
+  const hy=(startShin&&kind==='down')?shin1(d0,main,rt):null;
+  if(hy){hy.main.run=run;hy.main.trainNo=ml.trainNo;legs.push(...hy.pre,hy.approach,hy.main)}
+  else{
+    if(startShin){const ol=shuntLegs(rt,'out');if(kind==='up')extendOutToStop(ol,ml);legs.push(...ol)}
+    legs.push(ml);
+  }
+  if(endShin)legs.push(...shuntLegs(rt,'in'));
+  // 時計: 出庫は発車の8分前から、入庫は終着の時刻からそのまま続ける
+  const r0=rw[0],fd=tsec(r0[2]||r0[1]);let first=true;
+  const mi=legs.findIndex(x=>x.sig==='main');
+  legs.forEach((g,i)=>{
+    if(g.sig!=='shunt')return;
+    if(i>mi)g.cont=true;
+    else if(first&&startShin){g.clk=fd-480;first=false}
+    else g.cont=true;
+  });
+  return legs;
+}
+
+// ---- 乗務員行路: 四宮 → 御陵 → 浜大津 → 四宮 ----
+const hmsAdd=(t,d)=>fmtHMS(tsec(t)+d);
+function sliceRun(t,from,to){
+  const rows=t.rows.map(r=>[...r]);
+  const i0=from?rows.findIndex(r=>r[0]===from):0,i1=to?rows.findIndex(r=>r[0]===to):rows.length-1;
+  const rr=rows.slice(i0,i1+1);
+  if(to){const l=rr[rr.length-1];if(l[1]==null&&l[2]!=null)l[1]=hmsAdd(l[2],-(t.dir==='up'?60:30));l[2]=null}   // 途中の四宮で降りる: 到着で終わり
+  return {...t,rows:rr};
+}
+function buildDuty(d0,main,duty,rt){
+  const out=[];
+  duty.segs.forEach((sg,i)=>{
+    const run=sliceRun(sg.train,sg.from,sg.to);
+    out.push(...buildSeg(d0,main,sg.train.dir,run,rt,{out:i===0&&!sg.from,in:i===duty.segs.length-1&&!sg.to}));
+  });
+  return out;
+}
+// ダイヤ(運用番号つき)から、乗務員行路を自動で作る。1つの運用の中で「上り→下り→上り」と続く3本を1組にする
+function makeDuties(dg){
+  const g={};
+  dg.trains.forEach(t=>{const m=/運用(\d+)/.exec(t.note||'');if(m)(g[m[1]]=g[m[1]]||[]).push(t)});
+  const first=t=>tsec(t.rows[0][2]||t.rows[0][1]),last=t=>t.rows[t.rows.length-1],has=(t,n)=>t.rows.some(r=>r[0]===n);
+  const duties=[];
+  for(const no in g){
+    const G=g[no].slice().sort((a,b)=>first(a)-first(b));
+    for(let i=0;i+2<G.length;i++){
+      const U1=G[i],D=G[i+1],U2=G[i+2];
+      if(U1.dir!=='up'||D.dir!=='down'||U2.dir!=='up')continue;
+      if(last(U1)[0]!=='御陵'||D.rows[0][0]!=='御陵'||last(D)[0]!=='浜大津'||U2.rows[0][0]!=='浜大津')continue;
+      const u1Shin=U1.rows[0][0]==='四宮',u1Mid=has(U1,'四宮');
+      if(!u1Shin&&!u1Mid)continue;
+      const u2End=last(U2)[0]==='四宮',u2Mid=has(U2,'四宮');
+      if(!u2End&&!u2Mid)continue;
+      const s1=U1.rows.find(r=>r[0]==='四宮'),s2=U2.rows.find(r=>r[0]==='四宮');
+      const startT=s1[2]||s1[1],endT=u2End?(s2[1]||s2[2]):(s2[1]||hmsAdd(s2[2],-60));
+      duties.push({no,start:startT,end:endT,
+        label:`${startT.slice(0,5)}${u1Shin?' 出庫':''} 四宮発 → … → ${endT.slice(0,5)} 四宮${u2End?'止まり・入庫':'着'}`,
+        segs:[{train:U1,from:u1Shin?null:'四宮',to:null},{train:D,from:null,to:null},{train:U2,from:null,to:u2End?null:'四宮'}]});
+    }
+  }
+  return duties.sort((a,b)=>tsec(a.start)-tsec(b.start));
+}
+
 function selectRoute(d0,main,sel){
   const flip=a=>{const Sx=a[a.length-1].s;return a.map((_,k)=>{const p=a[a.length-1-k];return {...p,s:Sx-p.s,grade:-p.grade}})};
   trainNo=sel.run?sel.run.id+(sel.run.note?' '+sel.run.note.replace(/\s*[入出]庫\S*/g,''):''):(sel.k==='down'||sel.k==='up')?'':'';
   legList=[];
-  if(sel.k==='down'){
-    legList.push({pts:main,stations:d0.stations.map(x=>({...x})),step:25,vmax:70,shift:false,sig:'main',run:sel.run});
-  }else if(sel.k==='up'&&d0.upRoute&&!upOnWrongSide(d0.upRoute,main)){   // 上り専用の経路(実際の線路だけをたどる)
-    const u=d0.upRoute;
-    legList.push({pts:u.points.map(p=>({...p})),stations:u.stations.map(x=>({...x})),step:25,vmax:70,shift:false,up:true,sig:'main',run:sel.run});
-  }else if(sel.k==='up'){
-    const mc=cleanO2(main,d0),Sx=mc[mc.length-1].s;
-    legList.push({pts:flip(mc),stations:d0.stations.map(x=>({...x,s:Sx-x.s,p0:x.p1!=null?Sx-x.p1:null,p1:x.p0!=null?Sx-x.p0:null,side:x.side?-1:0,tgt:x.stopUp!=null?Sx-x.stopUp:undefined})),step:25,vmax:70,shift:true,sig:'main',run:sel.run});
-  }else{
-    legList=shuntLegs(sel.r,sel.k);
-  }
-  // 四宮止まりは終着後にそのまま入庫、四宮始発は出庫してから発車(担当を継続)
   const rt=sel.rt||(d0.routes&&d0.routes[0]);
-  if(sel.run&&(sel.k==='down'||sel.k==='up')&&rt){
-    const rw=sel.run.rows,mainLegs=legList;
-    legList=[];
-    const hy=(rw[0][0]==='四宮'&&sel.k==='down')?shin1(d0,main,rt):null;
-    if(hy){hy.main.run=sel.run;legList.push(...hy.pre,hy.approach,hy.main)}
-    else{
-      if(rw[0][0]==='四宮'){const ol=shuntLegs(rt,'out');if(sel.k==='up')extendOutToStop(ol,mainLegs[0]);legList.push(...ol)}
-      legList.push(...mainLegs);
-    }
-    if(rw[rw.length-1][0]==='四宮')legList.push(...shuntLegs(rt,'in'));
-    legList.forEach((g,i)=>{g.chain=legList.length>1});
-    // 時計: 出庫は発車の8分前から、入庫は終着の時刻からそのまま続ける
-    const r0=rw[0],fd=tsec(r0[2]||r0[1]);let first=true;
-    legList.forEach(g=>{
-      if(g.sig!=='shunt')return;
-      const afterMain=legList.indexOf(g)>legList.findIndex(x=>x.sig==='main');
-      if(afterMain)g.cont=true;
-      else if(first&&rw[0][0]==='四宮'){g.clk=fd-480;first=false}
-      else g.cont=true;
-    });
-  }
+  if(sel.k==='duty')legList=buildDuty(d0,main,sel.duty,rt);
+  else if(sel.k==='down'||sel.k==='up')legList=buildSeg(d0,main,sel.k,sel.run,rt,{out:true,in:true});
+  else legList=shuntLegs(sel.r,sel.k);
+  legList.forEach(g=>{g.chain=legList.length>1});
   startLeg(0);
 }
 function startLeg(k){
   legNo=k;const g=legList[k],pts=g.sig==='shunt'?fixZ(g.pts):g.pts;
+  if(g.trainNo!=null)trainNo=g.trainNo;
   STEP=g.step;D={...D,points:pts};
   P=pts.map(p=>new THREE.Vector3(p.x,p.z,-p.y));S=pts.map(p=>p.s);L=S[S.length-1];T=mkT();
   if(g.shift){ // 上りは反対側の線路(左側通行)を走る。隣の線路が見つからない区間(駅の端など)でも、近くの値で埋めて必ず左側の線路にする
@@ -773,9 +823,9 @@ function reverseData(d){
   return r;
 }
 function showMenu(d){
-  const R=[{n:'京津線 下り',sub:'御陵 → びわ湖浜大津',k:'down'},{n:'京津線 上り',sub:'びわ湖浜大津 → 御陵',k:'up'}];
+  const R=[{n:'乗務員行路',sub:'四宮 → 御陵 → 浜大津 → 四宮(おすすめ)',k:'duty'},{n:'京津線 下り',sub:'御陵 → びわ湖浜大津',k:'down'},{n:'京津線 上り',sub:'びわ湖浜大津 → 御陵',k:'up'}];
   const back='<br><button onclick="location.reload()">最初に戻る</button>',hm=t=>(t||'').slice(0,5);
-  const q=new URLSearchParams(location.search),f=R.find(x=>x.k===q.get('r'));
+  const q=new URLSearchParams(location.search),f=R.find(x=>x.k===q.get('r')&&(x.k==='down'||x.k==='up'));
   if(f){
     let run;
     if(f.k==='down'||f.k==='up'){
@@ -788,6 +838,16 @@ function showMenu(d){
   msg('<div style="font-size:3.6vh;margin-bottom:1vh">行路を選んでください</div>'+R.map((x,i)=>`<button onclick="pick(${i})">${x.n}<br><small>${x.sub}</small></button>`).join(''));
   window.pick=i=>{
     const x=R[i];
+    if(x.k==='duty'){
+      if(!DIAGRAM||!DIAGRAM.dias.length){msg('ダイヤのデータ(keishin-diagram.json)が見つかりません'+back);return}
+      msg('<div style="font-size:3.4vh;margin-bottom:1vh">乗務員行路:ダイヤを選んでください</div>'+DIAGRAM.dias.map((dg,j)=>`<button onclick="pickDuty(${j})">${dg.name}<br><small>${makeDuties(dg).length}行路</small></button>`).join('')+back);
+      window.pickDuty=j=>{
+        const dg=DIAGRAM.dias[j],ds=makeDuties(dg);
+        msg(`<div style="font-size:3.2vh;margin-bottom:1vh">${dg.name}:行路を選んでください</div><div class="trl">`+ds.map((u,m)=>`<button onclick="pickDutyGo(${m})">${u.label}<br><small>運用${u.no}・${u.segs.map(s=>s.train.id).join(' → ')}</small></button>`).join('')+'</div>'+back);
+        window.pickDutyGo=m=>{msg('');start(d,{...x,n:'乗務員行路 '+ds[m].label,duty:{...ds[m],dia:dg.name}})};
+      };
+      return;
+    }
     if(x.k!=='down'&&x.k!=='up'){msg('');start(d,x);return}
     if(DIAGRAM&&DIAGRAM.dias.length){
       msg(`<div style="font-size:3.4vh;margin-bottom:1vh">${x.n}:ダイヤを選んでください</div>`+DIAGRAM.dias.map((dg,j)=>`<button onclick="pickDia(${j})">${dg.name}<br><small>${dg.trains.filter(t=>t.dir===x.k).length}本</small></button>`).join('')+back);

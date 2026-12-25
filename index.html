@@ -89,7 +89,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:四宮出庫→御陵 停止位置 12/25</div>
+  <div id="ver">版:四宮③入線・⑤の動き修正 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -436,7 +436,16 @@ function extendOutToStop(outLegs,gm){
     let iE=0,bd=1e9;gp.forEach((p,i)=>{const d=Math.hypot(p.x-E.x,p.y-E.y);if(d<bd){bd=d;iE=i}});
     let iT=0,bt=1e9;gp.forEach((p,i)=>{const d=Math.abs(p.s-tgt);if(d<bt){bt=d;iT=i}});
     if(iT<=iE||bd>25)return;
-    const poly=[{x:E.x,y:E.y,z:E.z,s:0}].concat(gp.slice(iE+1,iT+1).map(p=>({x:p.x,y:p.y,z:p.z,s:0})));
+    // 上りの反転経路(shift)は、本線の座標に「隣の線路(③)までの距離」を足した位置を走る。出庫の線路も同じ位置にそろえる
+    const fill=gm.shift?fillOff(gp.map(p=>p.o2)):null;
+    const nrm=i=>{const a=gp[Math.max(0,i-1)],b=gp[Math.min(gp.length-1,i+1)],ux=b.x-a.x,uy=b.y-a.y,l=Math.hypot(ux,uy)||1;return {x:-uy/l,y:ux/l}};   // 上り方向の左(=③側)
+    let e0=0;if(fill){const n0=nrm(iE);e0=(E.x-gp[iE].x)*n0.x+(E.y-gp[iE].y)*n0.y}
+    const poly=[{x:E.x,y:E.y,z:E.z,s:0}];
+    for(let i=iE+1;i<=iT;i++){
+      let x=gp[i].x,y=gp[i].y;
+      if(fill){const n=nrm(i),dd=Math.hypot(x-E.x,y-E.y),w=Math.min(1,dd/25),o=e0+(fill[i]-e0)*w;x+=n.x*o;y+=n.y*o}
+      poly.push({x,y,z:gp[i].z,s:0});
+    }
     for(let i=1;i<poly.length;i++)poly[i].s=poly[i-1].s+Math.hypot(poly[i].x-poly[i-1].x,poly[i].y-poly[i-1].y);
     const tot=poly[poly.length-1].s,stp=last.step||5,S0=E.s,ext=[];
     let k=0;
@@ -452,6 +461,15 @@ function extendOutToStop(outLegs,gm){
     last.slow={from:Lr-70,to:Lr+1,v:15};
   }catch(e){console.warn('出庫の延長に失敗',e)}
 }
+// 四宮の東(大津方)では、⑤などの引き込み線が本線から離れていくため、「隣の線路までの距離」が5〜6mまで広がる。上りの走る位置にそのまま使うと、
+// 存在しない⑤の線路へ寄ってから本線に戻る動きになるので、四宮付近の外れ値は、付近の中央値に戻す
+function cleanO2(main,d0){
+  const sh=d0.stations.find(x=>x.name==='四宮');if(!sh)return main;
+  const lo=sh.s-700,hi=sh.s+900,v=main.filter(p=>p.s>=lo&&p.s<=hi&&p.o2!=null).map(p=>p.o2).sort((a,b)=>a-b);
+  if(v.length<8)return main;
+  const med=v[Math.floor(v.length/2)];
+  return main.map(p=>(p.o2!=null&&p.s>=lo&&p.s<=hi&&Math.abs(p.o2-med)>0.75)?{...p,o2:med}:p);
+}
 function selectRoute(d0,main,sel){
   const flip=a=>{const Sx=a[a.length-1].s;return a.map((_,k)=>{const p=a[a.length-1-k];return {...p,s:Sx-p.s,grade:-p.grade}})};
   trainNo=sel.run?sel.run.id+(sel.run.note?' '+sel.run.note.replace(/\s*[入出]庫\S*/g,''):''):(sel.k==='down'||sel.k==='up')?'':'';
@@ -462,8 +480,8 @@ function selectRoute(d0,main,sel){
     const u=d0.upRoute;
     legList.push({pts:u.points.map(p=>({...p})),stations:u.stations.map(x=>({...x})),step:25,vmax:70,shift:false,up:true,sig:'main',run:sel.run});
   }else if(sel.k==='up'){
-    const Sx=main[main.length-1].s;
-    legList.push({pts:flip(main),stations:d0.stations.map(x=>({...x,s:Sx-x.s,p0:x.p1!=null?Sx-x.p1:null,p1:x.p0!=null?Sx-x.p0:null,side:x.side?-1:0,tgt:x.stopUp!=null?Sx-x.stopUp:undefined})),step:25,vmax:70,shift:true,sig:'main',run:sel.run});
+    const mc=cleanO2(main,d0),Sx=mc[mc.length-1].s;
+    legList.push({pts:flip(mc),stations:d0.stations.map(x=>({...x,s:Sx-x.s,p0:x.p1!=null?Sx-x.p1:null,p1:x.p0!=null?Sx-x.p0:null,side:x.side?-1:0,tgt:x.stopUp!=null?Sx-x.stopUp:undefined})),step:25,vmax:70,shift:true,sig:'main',run:sel.run});
   }else{
     legList=shuntLegs(sel.r,sel.k);
   }

@@ -89,7 +89,7 @@ canvas{display:block}
 <body>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:四宮③入線・⑤の動き修正 12/25</div>
+  <div id="ver">版:走行音 12/25</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -112,7 +112,7 @@ canvas{display:block}
   </div>
   <div id="dash">
     <div class="lamps"><span id="lA">ATS</span><span id="lD" class="g">停車</span><span id="lS">信号</span><span id="lO">ドア</span></div>
-    <div class="swt"><button id="swH" class="on"><i></i>前照灯</button><button id="swM" class="on"><i></i>標識灯</button></div>
+    <div class="swt"><button id="swH" class="on"><i></i>前照灯</button><button id="swM" class="on"><i></i>標識灯</button><button id="swS" class="on"><i></i>走行音</button></div>
     <svg class="g1" id="g1" viewBox="-50 -50 100 100"></svg>
     <svg class="g2" id="g2" viewBox="-50 -50 100 100"></svg>
     <div class="scr" id="scr1"></div>
@@ -1201,7 +1201,44 @@ function skipRef(){
 }
 $('#sk').addEventListener('pointerdown',e=>{e.preventDefault();const r=skipRef();if(r){st.t=(st.t||0)+(r.dep-10-clockNow())}});
 
+// ================= 走行音(録音した音を、速度に合わせて鳴らす) =================
+// sound/run_a.wav(追分→四宮の録音)・run_b.wav(大谷→上栄町の録音)は、ずれなく繰り返せるようにつないだ音。stop.wav は、ブレーキで止まるときの音
+let AC=null;const SND={on:true,buf:{},gain:null,cur:null,src:null,rate:0.5,stopPlayed:false,prevV:0};
+async function sndLoad(){
+  for(const n of ['run_a','run_b','stop']){
+    if(SND.buf[n])continue;
+    try{const r=await fetch('sound/'+n+'.wav');SND.buf[n]=await AC.decodeAudioData(await r.arrayBuffer())}catch(e){console.warn('音を読めませんでした',n,e)}
+  }
+}
+function sndInit(){
+  if(AC){if(AC.state!=='running')AC.resume();return}
+  try{AC=new (window.AudioContext||window.webkitAudioContext)();SND.gain=AC.createGain();SND.gain.gain.value=0;SND.gain.connect(AC.destination);AC.resume();sndLoad()}catch(e){AC=null}
+}
+addEventListener('pointerdown',sndInit,{passive:true});
+$('#swS').addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();SND.on=!SND.on;$('#swS').classList.toggle('on',SND.on)});
+function sndTick(){
+  if(!AC||!SND.gain||!st)return;
+  const g=legList[legNo]||{},name=(g.up||g.shift)?'run_a':'run_b',v=st.v*3.6,t=AC.currentTime,quiet=!SND.on||paused||st.done;
+  if(SND.cur!==name&&SND.buf[name]){
+    try{if(SND.src)SND.src.stop()}catch(e){}
+    const src=AC.createBufferSource();src.buffer=SND.buf[name];src.loop=true;src.playbackRate.value=SND.rate;src.connect(SND.gain);
+    src.start(0,Math.random()*(SND.buf[name].duration-1));SND.src=src;SND.cur=name;
+  }
+  // 速度が上がるほど大きく・高く。止まっているときは鳴らさない
+  const f=Math.min(1.4,v/55);
+  SND.gain.gain.setTargetAtTime(quiet?0:2.4*Math.pow(Math.min(1,f),1.3),t,0.15);
+  SND.rate=0.5+0.5*f;
+  if(SND.src)SND.src.playbackRate.setTargetAtTime(SND.rate,t,0.2);
+  // 停止直前のブレーキ音
+  if(SND.on&&!paused&&SND.buf.stop&&!SND.stopPlayed&&v<22&&v>3&&v<SND.prevV&&(st.br>=3||st.eb)){
+    SND.stopPlayed=true;const b=AC.createBufferSource(),gn=AC.createGain();gn.gain.value=2.2;b.buffer=SND.buf.stop;b.connect(gn);gn.connect(AC.destination);b.start();
+  }
+  if(v>30)SND.stopPlayed=false;
+  SND.prevV=v;
+}
+
 function draw(){
+  sndTick();
   envTick();rainFx();
   {const b=$('#sk'),on=!!skipRef();if(b.style.display!==(on?'':'none'))b.style.display=on?'':'none'}
   updOpp();

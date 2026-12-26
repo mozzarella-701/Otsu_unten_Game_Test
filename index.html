@@ -94,7 +94,7 @@ canvas{display:block}
 <div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:看板・窓割り 12/27</div>
+  <div id="ver">版:信号機の灯の順・出発30秒前 12/27</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -667,15 +667,27 @@ function addSig(kind,s,idx){
   const a=at(s),b=basis(a.t),g=new THREE.Group();
   g.position.copy(a.pos).addScaledVector(b.r,-2.7); // 左側通行なので進行方向の左に立てる
   g.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(b.r,b.u,a.t.clone().negate()));
-  const pole=new THREE.Mesh(new THREE.BoxGeometry(0.2,5,0.2),new THREE.MeshLambertMaterial({color:0x777d80}));pole.position.y=2.5;g.add(pole);
-  const head=new THREE.Mesh(new THREE.BoxGeometry(kind==='shunt'?0.8:1.5,0.6,0.25),new THREE.MeshLambertMaterial({color:0x1d2224}));head.position.set(0,5.1,0);g.add(head);
-  const defs=kind==='shunt'?[['R',0.2,0xff3b2f],['W',-0.2,0xf3f6ff]]:[['G',-0.45,0x2fe070],['Y',0,0xffc21f],['R',0.45,0xff3b2f]],lamps={};
-  defs.forEach(([k,x,c])=>{
-    const m=new THREE.Mesh(new THREE.SphereGeometry(0.14,10,8),new THREE.MeshBasicMaterial({color:0x222222}));
-    m.position.set(x,5.1,0.18);m.userData.on=c;g.add(m);lamps[k]=m;
+  const dark=new THREE.MeshLambertMaterial({color:0x1d2224}),shunt=kind==='shunt';
+  const pole=new THREE.Mesh(new THREE.BoxGeometry(0.2,shunt?3.4:5,0.2),new THREE.MeshLambertMaterial({color:0x777d80}));pole.position.y=shunt?1.7:2.5;g.add(pole);
+  const lamps={},hy=shunt?3.5:4.4;
+  let defs;
+  if(shunt){
+    // 入換信号機: オレンジ色の灯が3つ(上・左下・右下)。左下と右下が点灯=停止、上と右下が点灯=進行
+    const plate=new THREE.Mesh(new THREE.BoxGeometry(0.85,0.8,0.22),dark);plate.position.set(0,hy,0);g.add(plate);
+    defs=[['T',0.12,0.19,0xff8a1a],['BL',-0.19,-0.14,0xff8a1a],['BR',0.19,-0.14,0xff8a1a]];
+  }else{
+    // 普通の信号機: たて型。上から 青(緑)・黄・赤 の3灯
+    const body=new THREE.Mesh(new THREE.BoxGeometry(0.52,1.5,0.34),dark);body.position.set(0,hy,0);g.add(body);
+    for(const sy of [0.75,-0.75]){const cap=new THREE.Mesh(new THREE.CylinderGeometry(0.26,0.26,0.34,14),dark);cap.rotation.x=Math.PI/2;cap.position.set(0,hy+sy,0);g.add(cap)}
+    defs=[['G',0,0.5,0x2fe070],['Y',0,0,0xffc21f],['R',0,-0.5,0xff3b2f]];
+    for(const [,x,y] of defs){const hood=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.05,0.16),dark);hood.position.set(x,hy+y+0.19,0.22);g.add(hood)}
+  }
+  defs.forEach(([k,x,y,c])=>{
+    const m=new THREE.Mesh(new THREE.SphereGeometry(shunt?0.12:0.14,10,8),new THREE.MeshBasicMaterial({color:0x222222}));
+    m.position.set(x,hy+y,shunt?0.14:0.19);m.userData.on=c;g.add(m);lamps[k]=m;
   });
   scene.add(g);sigObjs.push(g);
-  const o={kind,s,idx,state:'',lamps,passed:false};sigs.push(o);return o;
+  const o={kind,s,idx,state:'',lamps,passed:false,map:shunt?{R:['BL','BR'],W:['T','BR']}:{G:['G'],Y:['Y'],R:['R']}};sigs.push(o);return o;
 }
 function makeSigs(g){
   if(g.sig==='shunt'){addSig('shunt',Math.min(18,L*0.3),0);return}
@@ -696,12 +708,13 @@ function updSigs(){
     const o=sigs[i];let state;
     if(o.kind==='blk'){const nx=sigs[i+1];state=nx&&nx.state==='R'?'Y':'G'}
     else{
-      const red=st.idx<=o.idx||(st.idx===o.idx+1&&(st.dwell>0||!st.doorDone||(stns[o.idx]&&stns[o.idx].dep!=null&&clockNow()<stns[o.idx].dep)));
+      const red=st.idx<=o.idx||(st.idx===o.idx+1&&(st.dwell>0||!st.doorDone||(stns[o.idx]&&stns[o.idx].dep!=null&&clockNow()<stns[o.idx].dep-30)));
       state=red?'R':(o.kind==='shunt'?'W':'G');
     }
     if(o.state!==state){
       o.state=state;
-      for(const k in o.lamps)o.lamps[k].material.color.setHex(k===state?o.lamps[k].userData.on:0x222222);
+      const on=o.map[state]||[];
+      for(const k in o.lamps)o.lamps[k].material.color.setHex(on.includes(k)?o.lamps[k].userData.on:0x222222);
     }
   }
 }

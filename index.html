@@ -94,7 +94,7 @@ canvas{display:block}
 <div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:信号機の灯の順・出発30秒前 12/27</div>
+  <div id="ver">版:画質の自動調整・車庫の向き 12/27</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -206,7 +206,7 @@ function start(d0,sel){
   hemi=new THREE.HemisphereLight(0xffffff,0x667766,0.95);scene.add(hemi);
   sunL=new THREE.DirectionalLight(0xffffff,0.6);sunL.position.set(50,100,30);scene.add(sunL);
   cam=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,0.3,1500);
-  ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,2));ren.setSize(innerWidth,innerHeight);document.body.prepend(ren.domElement);
+  ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(devicePixelRatio,PERF_PR[0]));ren.setSize(innerWidth,innerHeight);document.body.prepend(ren.domElement);
   addEventListener('resize',()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()});
   // 夜用の前照灯(カメラに付ける)と、雨の重ね描き用キャンバス、天気の抽選
   scene.add(cam);head=new THREE.SpotLight(0xfff2d0,0,230,0.55,0.55,1);head.position.set(0,-0.6,0);cam.add(head);head.target.position.set(0,-2,-40);cam.add(head.target);
@@ -251,9 +251,23 @@ function start(d0,sel){
   msg(sel.n+'<br>ブレーキを緩め(B0)、力行を入れて発車します。<br>黄色の標識に合わせて停まりましょう。');
   setTimeout(()=>{if(!st.done&&st.v===0&&st.pw===0)msg('')},6000);
   let last=performance.now();
-  (function loop(now){const dt=Math.min(0.05,(now-last)/1000);last=now;if(!paused)step(dt);draw();requestAnimationFrame(loop)})(last);
+  (function loop(now){perfTick(now-last);const dt=Math.min(0.05,(now-last)/1000);last=now;if(!paused)step(dt);draw();requestAnimationFrame(loop)})(last);
 }
 
+// 画質の自動調整: 1コマが約30msより遅い(30fps未満)状態が続いたら、解像度を段階的に下げ、補助の照明を切る
+const PERF_PR=[1.5,1.25,1,0.8],PERF={ema:16,lvl:0,t:0,fps:60};
+function perfTick(ms){
+  if(!(ms>0&&ms<1000))return;
+  PERF.ema=PERF.ema*0.95+ms*0.05;PERF.fps=Math.round(1000/PERF.ema);
+  const now=performance.now();
+  if(now-PERF.t<2500)return;
+  PERF.t=now;
+  if(PERF.ema>30&&PERF.lvl<3){
+    PERF.lvl++;
+    ren.setPixelRatio(Math.min(devicePixelRatio,PERF_PR[PERF.lvl]));ren.setSize(innerWidth,innerHeight);
+    if(PERF.lvl>=2&&head2)head2.visible=false;
+  }
+}
 let legList=[],legNo=0,markerObjs=[],sigs=[],sigObjs=[],needDoors=false,paused=false,clock0=10*3600+30*60,DIAGRAM=null,MAIN=null,trackSegs=[],legObjs=[];
 
 // 隣の線路が見つからない区間(null)をなめらかに埋める。端(駅の先頭側)は本線(0)に合わせる
@@ -1375,13 +1389,20 @@ function parkBuild(d0,n){
       // 5mごとの点にして、地面の高さに合わせる
       for(let i=0;i<poly.length-1;i++){const dx=poly[i+1][0]-poly[i][0],dy=poly[i+1][1]-poly[i][1],l=Math.hypot(dx,dy),m=Math.max(1,Math.ceil(l/5));for(let j=0;j<m;j++)pts.push({x:poly[i][0]+dx*j/m,y:poly[i][1]+dy*j/m,z:0,s:acc+l*j/m,tun:0});acc+=l}
       const e=poly[poly.length-1];pts.push({x:e[0],y:e[1],z:0,s:acc,tun:0});
-      const fp=fixZ(pts),Lr=fp[fp.length-1].s,sf=Lr-2.0,mdl=makeTrainModel({k:5+k});scene.add(mdl);parked.push(mdl);
+      const fp=fixZ(pts),Lr=fp[fp.length-1].s,mdl=makeTrainModel({k:5+k});scene.add(mdl);parked.push(mdl);
+      // 写真のとおり、先頭を駅側(西)に向け、行き止まり(東)の手前に後ろ(尾)をそろえて停める
+      const sf=Math.max(0,Lr-3.0-OFF[OFF.length-1]-8.7);
       mdl.children.forEach((car,i)=>{
-        const sOf=Math.max(0,sf-OFF[i]);let j=0;while(j<fp.length-2&&fp[j+1].s<sOf)j++;
+        const sOf=Math.min(Lr,sf+OFF[i]);let j=0;while(j<fp.length-2&&fp[j+1].s<sOf)j++;
         const a=fp[j],b=fp[j+1],f=(sOf-a.s)/((b.s-a.s)||1);
         const pos=new THREE.Vector3(a.x+(b.x-a.x)*f,a.z+(b.z-a.z)*f,-(a.y+(b.y-a.y)*f));
-        car.position.copy(pos);car.lookAt(pos.clone().add(new THREE.Vector3(b.x-a.x,b.z-a.z,-(b.y-a.y)).normalize()));
+        car.position.copy(pos);car.lookAt(pos.clone().sub(new THREE.Vector3(b.x-a.x,b.z-a.z,-(b.y-a.y)).normalize()));
       });
+      // 先頭の手前に、白い丸い灯の入換信号機(低い柱)
+      let j0=0;while(j0<fp.length-2&&fp[j0+1].s<sf-3)j0++;
+      const q=fp[j0],q2=fp[j0+1],tx=q2.x-q.x,ty=q2.y-q.y,tl=Math.hypot(tx,ty)||1,nx=ty/tl,ny=-tx/tl;
+      const post=new THREE.Mesh(new THREE.BoxGeometry(0.1,1.2,0.1),new THREE.MeshLambertMaterial({color:0x6a6f73}));post.position.set(q.x+nx*2.0,q.z+0.6,-(q.y+ny*2.0));scene.add(post);parked.push(post);
+      const dome=new THREE.Mesh(new THREE.SphereGeometry(0.2,12,8),new THREE.MeshLambertMaterial({color:0xeef1f4}));dome.position.set(q.x+nx*2.0,q.z+1.3,-(q.y+ny*2.0));scene.add(dome);parked.push(dome);
     }
   }catch(e){console.warn('車庫の車両を置けませんでした',e)}
 }
@@ -1496,7 +1517,7 @@ function sndUnlock(){
 // 音の状態を、右上の版の下に出す(鳴らないときの手がかり)
 setInterval(()=>{
   const v=$('#ver');if(!v||!v.dataset.base)return;
-  const n=Object.keys(SND.buf).length,txt=AC?`音:${AC.state} 読込${n}/3${SND.err?' '+SND.err:''}${SND.on?'':' 切'}`:'音:未開始(画面をタップ)';
+  const n=Object.keys(SND.buf).length,txt=(AC?`音:${AC.state} 読込${n}/3${SND.err?' '+SND.err:''}${SND.on?'':' 切'}`:'音:未開始(画面をタップ)')+` ${PERF.fps}fps 画質${PERF.lvl}`;
   if(v.dataset.snd!==txt){v.dataset.snd=txt;v.innerHTML=v.dataset.base+'<br>'+(v.dataset.day||'')+'<br>'+txt}
 },1000);
 function sndInit(){

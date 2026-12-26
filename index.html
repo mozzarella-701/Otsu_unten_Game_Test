@@ -94,7 +94,7 @@ canvas{display:block}
 <div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:併用軌道の街並み 12/26</div>
+  <div id="ver">版:看板・窓割り 12/27</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -218,7 +218,7 @@ function start(d0,sel){
 
   if(D.terrain)terrain();else scene.add(ribbon(0,220,-0.45,0x78946a));
   {const kk=MAIN.stations.find(x=>x.name==='上栄町');TRAM_S0=kk?kk.s-30:1e9}
-  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();tramBuild();DEP0=d0;DEPOT_R=Math.random()<0.5?0:1;parkBuild(d0,0);
+  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();tramBuild();signsBuild();DEP0=d0;DEPOT_R=Math.random()<0.5?0:1;parkBuild(d0,0);
   scene.add(ribbon(0,3.6,-0.12,0x8b857b));      // バラスト
   scene.add(ribbon(-0.7175,0.08,0.13,0xc2c6ca));// レール(標準軌1435mm)
   scene.add(ribbon(0.7175,0.08,0.13,0xc2c6ca));
@@ -745,21 +745,75 @@ function buildingColors(area,h,r1,r2,r3,tram){
   const w=HEX(WP[k][Math.floor(r1*WP[k].length)]),r=HEX(RP[k][Math.floor(r2*RP[k].length)]),j=0.94+r3*0.12;
   return [w.map(v=>Math.min(1,v*j)),r.map(v=>Math.min(1,v*(0.95+r3*0.1)))];
 }
-function windowTexture(){
-  return cached('bwin',()=>{
+// 窓の模様: 建物の種類ごとに、窓の割り方を変える(1マスは3.2m四方。色は建物ごとの色が掛かる)
+// ---- 名前のある場所(keishin-roads.json の pois)を、いちばん近い建物に結びつける ----
+const LANDMARKS=[
+  {re:/東横/,k:'toyoko',st:{wall:'#c9ae8b',roof:'#8a8f93',win:'punch',h:36}},
+  {re:/力餅/,k:'chikara',st:{wall:'#8f2c34',roof:'#3b3f44',win:'house'}},
+  {re:/SMBC|日興/,k:'smbc',st:{wall:'#4b4f54',roof:'#7a7f84',win:'glass'}},
+  {re:/ファミリーマート|ファミマ|FamilyMart/i,k:'fm',st:{wall:'#d9d9d6',roof:'#8a8f93',win:'ribbon'}},
+  {re:/クリニック|医院|病院|歯科|診療所|薬局/,k:'clinic'},
+  {re:/読売|新聞/,k:'news'},
+  {re:/信用金庫|信金|けんしん|銀行/,k:'bank'}
+];
+function matchLandmarks(B){
+  const M=new Map();
+  if(!ROADS||!ROADS.pois)return M;
+  const dist=(b,x,y)=>{   // 点から建物の輪郭までの距離(中にあれば0)
+    let inside=false,dm=1e9;const n=b.p.length/2;
+    for(let i=0,j=n-1;i<n;j=i++){
+      const xi=b.p[2*i],yi=b.p[2*i+1],xj=b.p[2*j],yj=b.p[2*j+1];
+      if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))inside=!inside;
+      const dx=xj-xi,dy=yj-yi,l2=dx*dx+dy*dy||1,u=Math.max(0,Math.min(1,((x-xi)*dx+(y-yi)*dy)/l2));
+      dm=Math.min(dm,Math.hypot(xi+dx*u-x,yi+dy*u-y));
+    }
+    return inside?0:dm;
+  };
+  for(const po of ROADS.pois){
+    const name=po.n||'';
+    const def=LANDMARKS.find(l=>l.re.test(name+' '+(po.b||'')));
+    let bi=-1,bd=1e9;
+    B.forEach((b,i)=>{
+      if(b.p.length<6)return;
+      const x0=Math.min(...b.p.filter((_,k)=>k%2===0)),x1=Math.max(...b.p.filter((_,k)=>k%2===0)),y0=Math.min(...b.p.filter((_,k)=>k%2===1)),y1=Math.max(...b.p.filter((_,k)=>k%2===1));
+      if(po.x<x0-16||po.x>x1+16||po.y<y0-16||po.y>y1+16)return;
+      const d=dist(b,po.x,po.y);if(d<bd){bd=d;bi=i}
+    });
+    if(bi<0||bd>(po.f?20:14))continue;
+    const old=M.get(bi);
+    if(old&&old.def&&!def)continue;      // 特徴的な場所を優先
+    M.set(bi,{name,kind:po.k,def:def?def.k:null,st:def?def.st:null,po});
+  }
+  return M;
+}
+function windowTexture(kind){
+  kind=kind||'grid';
+  return cached('bwin_'+kind,()=>{
     const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d');
     g.fillStyle='#fff';g.fillRect(0,0,64,64);
-    g.fillStyle='#6f7f8c';g.fillRect(14,14,36,26);                // 窓
-    g.fillStyle='#cfd5d9';g.fillRect(12,40,40,4);                  // 窓の下の出っ張り
-    g.fillStyle='#e8ebee';g.fillRect(31,14,2,26);                  // 窓の中の縦桟
+    const R=(col,x,y,w,h)=>{g.fillStyle=col;g.fillRect(x,y,w,h)};
+    if(kind==='grid'){R('#6f7f8c',14,14,36,26);R('#cfd5d9',12,40,40,4);R('#e8ebee',31,14,2,26)}                    // 事務所: 横長の窓
+    else if(kind==='ribbon'){R('#6b8499',0,14,64,28);R('#e8ebee',0,14,2,28);R('#e8ebee',32,14,2,28);R('#cfd5d9',0,42,64,4)}   // 帯状の窓
+    else if(kind==='condo'){R('#66798a',6,10,22,30);R('#66798a',38,10,20,30);R('#eef0f1',0,42,64,10);R('#a9b0b5',0,46,64,2)}   // 集合住宅: 窓とバルコニー
+    else if(kind==='glass'){R('#44607a',2,3,60,26);R('#7d8a96',2,29,60,7);R('#44607a',2,36,60,24);R('#d9dde0',31,3,2,57)}       // ガラス張り
+    else if(kind==='house'){R('#566878',17,16,22,24);R('#6b5a4a',8,16,7,24);R('#6b5a4a',41,16,7,24);R('#e8e4da',15,40,26,3)}   // 住宅: 雨戸つき
+    else if(kind==='punch'){R('#57656f',20,18,24,24);R('#fff',18,16,28,2);R('#e0e0dc',18,42,28,3)}                           // ホテル風: 小さな窓が規則的
     const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(1/3.2,1/3.2);return t;
   });
 }
-let SIGNC=[];
+// 建物の高さ・広さ・場所から、窓の模様を選ぶ
+function pickVariant(ar,h,tram,r){
+  if(h>=18)return r<0.4?'condo':r<0.6?'glass':r<0.85?'punch':'grid';
+  if(ar>800&&h<14)return 'ribbon';
+  if(h>=9)return tram?(r<0.35?'grid':r<0.6?'ribbon':r<0.8?'glass':'punch'):(r<0.5?'grid':r<0.8?'ribbon':'condo');
+  return r<0.65?'house':'grid';
+}
+let SIGNC=[],LMSIGN=[];
 function buildings(){
-  SIGNC=[];
+  SIGNC=[];LMSIGN=[];
   const B=D.buildings||[];if(!B.length)return;
-  const W={p:[],n:[],c:[],u:[],tot:0,uvt:0},Rf={p:[],n:[],c:[],tot:0};
+  const WV={},Rf={p:[],n:[],c:[],tot:0};
+  const LMB=matchLandmarks(B);   // 名前のある場所(力餅・東横INNなど)がある建物
   // 地下区間(トンネル)の上や出入口の近く、急な斜面にある建物は、実際の景色と合わないので出さない。そのほかは、景色の地面の高さに合わせて置く
   const tunPts=D.points.filter(p=>p.tun),mainPts=D.points;
   let skipTun=0,skipSlope=0;
@@ -779,7 +833,12 @@ function buildings(){
       let ar=0;for(let k=0;k<b.p.length;k+=2){const k2=(k+2)%b.p.length;ar+=b.p[k]*b.p[k2+1]-b.p[k2]*b.p[k+1]}ar=Math.abs(ar)/2;
       const tram=ns>=TRAM_S0&&bd<80*80;
       if(tram&&bd<30*30&&b.h>=5)SIGNC.push({n,p:b.p,z:b.z,h:b.h,cx,cy,s:ns});
-      const [wc,rc]=buildingColors(ar,b.h,hash01(n+1),hash01(n+7919),hash01(n+104729),tram);
+      const lm=LMB.get(n);
+      let [wc,rc]=buildingColors(ar,b.h,hash01(n+1),hash01(n+7919),hash01(n+104729),tram);
+      let vr=pickVariant(ar,b.h,tram,hash01(n+31337));
+      if(lm&&lm.st){wc=HEX(lm.st.wall);rc=HEX(lm.st.roof);vr=lm.st.win;if(lm.st.h&&b.h<lm.st.h)b.h=lm.st.h}   // 特徴的な建物は、写真に合わせた色・窓にする
+      if(lm)LMSIGN.push({n,p:b.p,z:b.z,h:b.h,cx,cy,lm});
+      const W=WV[vr]=WV[vr]||{p:[],n:[],c:[],u:[],tot:0,uvt:0};
       const sh=new THREE.Shape();for(let k=0;k<b.p.length;k+=2)k?sh.lineTo(b.p[k],b.p[k+1]):sh.moveTo(b.p[k],b.p[k+1]);
       let g=new THREE.ExtrudeGeometry(sh,{depth:b.h+1,bevelEnabled:false});g.rotateX(-Math.PI/2);g.translate(0,b.z-1,0);
       if(g.index)g=g.toNonIndexed();
@@ -805,7 +864,7 @@ function buildings(){
     if(T.u&&T.u.length)g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(T.u),2));
     scene.add(new THREE.Mesh(g,mat));
   };
-  mkMesh(W,new THREE.MeshLambertMaterial({vertexColors:true,map:windowTexture()}));   // 壁: 色 × 窓の模様
+  for(const k in WV)mkMesh(WV[k],new THREE.MeshLambertMaterial({vertexColors:true,map:windowTexture(k)}));   // 壁: 色 × 窓の模様(種類ごと)
   mkMesh(Rf,new THREE.MeshLambertMaterial({vertexColors:true}));                       // 屋根: 色だけ
 }
 function strip(i0,i1,a,b,col){
@@ -1642,12 +1701,23 @@ function tramBuild(){
       const [tx,ty]=tanAt(bi),hd=new THREE.Group();hd.position.set(sg.x,z+4.3,-sg.y);hd.rotation.y=Math.atan2(tx,-ty);   // 灯は線路の方向を向く
       const box=new THREE.Mesh(new THREE.BoxGeometry(0.34,1.0,0.28),new THREE.MeshLambertMaterial({color:0x1b1d1f}));hd.add(box);
       const ls=[0xff2a1a,0xffc21a,0x25e060].map((c,i)=>{const m=new THREE.Mesh(new THREE.SphereGeometry(0.11,10,8),new THREE.MeshBasicMaterial({color:0x222222}));m.position.set(0,0.3-i*0.3,0.16);hd.add(m);return {m,c}});
-      scene.add(hd);TRAMSIG.push({ls,off:k*11});
+      scene.add(hd);
+      // 電車用の信号: 緑と青の斜めの縞の標識に、オレンジの矢印。青信号のあいだ、電車は進める
+      const mkA=on=>{const c=document.createElement('canvas');c.width=96;c.height=140;const g=c.getContext('2d');
+        g.fillStyle='#fff';g.fillRect(0,0,96,140);g.fillStyle='#2a9d8f';for(let i=-140;i<140;i+=26){g.beginPath();g.moveTo(i,0);g.lineTo(i+13,0);g.lineTo(i+13+96,96);g.lineTo(i+96,96);g.closePath();g.fill()}
+        g.fillStyle='#fff';g.fillRect(8,6,80,30);g.fillStyle='#1b1d1f';g.font='900 22px "Hiragino Sans",sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('電車用',48,21);
+        g.fillStyle='#1b1d1f';g.beginPath();g.arc(48,92,34,0,7);g.fill();
+        g.fillStyle=on?'#ff9d1a':'#3a2a12';g.beginPath();g.moveTo(48,70);g.lineTo(70,98);g.lineTo(55,98);g.lineTo(55,114);g.lineTo(41,114);g.lineTo(41,98);g.lineTo(26,98);g.closePath();g.fill();
+        const t=new THREE.CanvasTexture(c);return t};
+      const tOn=mkA(true),tOff=mkA(false),ar=new THREE.Mesh(new THREE.PlaneGeometry(0.62,0.9),new THREE.MeshBasicMaterial({map:tOff,side:THREE.DoubleSide}));
+      ar.position.set(sg.x,z+3.2,-sg.y);ar.rotation.y=Math.atan2(tx,-ty);ar.translateX(0.5);scene.add(ar);
+      TRAMSIG.push({ls,ar,tOn,tOff,off:k*11});
     });
   }
   // 5) 看板(文字): 線路に面した建物の壁に、店の看板を付ける
   const TXT=[['ファミリーマート','#0b7a43','#ffffff'],['うどん 鍋 せいろ','#1b3a6b','#ffffff'],['SMBC日興証券','#ffffff','#d4202a'],['居酒屋','#c43b2f','#ffffff'],['薬局','#2a7d4f','#ffffff'],['ホテル','#2b2f4a','#f0e6c8'],['不動産','#245a9a','#ffffff'],['喫茶','#5a3b2a','#f6ead2'],['歯科','#3b8ea5','#ffffff'],['クリーニング','#2f6fb0','#ffffff'],['お食事処','#7a1f2b','#ffffff'],['美容室','#6b3f7a','#ffffff']];
-  const cand=SIGNC.slice().sort((a,b)=>a.s-b.s).filter((_,i)=>i%2===0).slice(0,18);
+  const lmSet=new Set(LMSIGN.map(x=>x.n));
+  const cand=SIGNC.filter(x=>!lmSet.has(x.n)).sort((a,b)=>a.s-b.s).filter((_,i)=>i%2===0).slice(0,18);
   cand.forEach((b,ci)=>{
     // 線路にいちばん近い壁(長さ3.5m以上)を探す
     let best=null;const np=b.p.length/2;
@@ -1667,10 +1737,69 @@ function tramBuild(){
     m.position.set(best.mx+nx*0.06,b.z+3.3,-(best.my+ny*0.06));m.rotation.y=Math.atan2(nx,-ny);scene.add(m);
   });
 }
+// ================= 特徴的な看板(力餅・東横INN・SMBC日興証券・ファミリーマートなど)と、名前のある店の看板 =================
+function signsBuild(){
+  try{
+    if(!LMSIGN.length)return;
+    const tp=MAIN.pts;
+    const tex=(w,h,draw)=>{const c=document.createElement('canvas');c.width=512;c.height=Math.max(48,Math.round(512*h/w));draw(c.getContext('2d'),c.width,c.height);const t=new THREE.CanvasTexture(c);return t};
+    const plane=(t,w,h,x,y,z,nx,ny,tr)=>{const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:t,transparent:!!tr,side:THREE.DoubleSide}));m.position.set(x,z,-y);m.rotation.y=Math.atan2(nx,-ny);scene.add(m);return m};
+    const fit=(g,txt,maxW,fs,font)=>{g.font=font(fs);while(g.measureText(txt).width>maxW&&fs>14){fs-=3;g.font=font(fs)}return fs};
+    const vert=(g,txt,cx,y0,fs,col)=>{g.fillStyle=col;g.textAlign='center';g.textBaseline='middle';g.font='900 '+fs+'px "Hiragino Sans","Noto Sans JP",sans-serif';[...txt].forEach((ch,i)=>g.fillText(ch,cx,y0+i*fs*1.05+fs/2))};
+    const wallOf=b=>{   // 線路にいちばん近い壁
+      let best=null;const np=b.p.length/2;
+      for(let k=0;k<np;k++){
+        const k2=(k+1)%np,x0=b.p[2*k],y0=b.p[2*k+1],x1=b.p[2*k2],y1=b.p[2*k2+1],L=Math.hypot(x1-x0,y1-y0);if(L<3)continue;
+        const mx=(x0+x1)/2,my=(y0+y1)/2;let d=1e9;for(const q of tp){const e=Math.hypot(q.x-mx,q.y-my);if(e<d)d=e}
+        if(!best||d<best.d)best={d,mx,my,L,tx:(x1-x0)/L,ty:(y1-y0)/L};
+      }
+      if(!best)return null;
+      let nx=-best.ty,ny=best.tx;if(((b.cx-best.mx)*nx+(b.cy-best.my)*ny)>0){nx=-nx;ny=-ny}
+      return {...best,nx,ny};
+    };
+    const F=w=>'900 '+w+'px "Hiragino Sans","Noto Sans JP",sans-serif',SERIF=w=>'900 '+w+'px "Hiragino Mincho ProN","Yu Mincho","Noto Serif JP",serif';
+    const PAL=[['#c43b2f','#fff'],['#245a9a','#fff'],['#2a7d4f','#fff'],['#5a3b2a','#f6ead2'],['#6b3f7a','#fff'],['#e8e4da','#222'],['#2b2f4a','#f0e6c8']];
+    let generic=0;
+    for(const it of LMSIGN){
+      const w=wallOf(it);if(!w||w.d>45)continue;
+      const k=it.lm.def,name=it.lm.name||'',ww=Math.min(6,w.L-0.8),bx=w.mx+w.nx*0.07,by=w.my+w.ny*0.07,z0=it.z;
+      if(k==='toyoko'){        // 東横INN: 最上部の白い帯に、青い文字
+        const W=Math.min(8,w.L-1),H=1.5,t=tex(W,H,(g,cw,ch)=>{g.fillStyle='#f4f4f2';g.fillRect(0,0,cw,ch);g.fillStyle='#0b3d91';g.fillRect(0,ch-10,cw,10);let fs=fit(g,'東横INN',cw*0.62,ch*0.62,F);g.font=F(fs);g.fillStyle='#0b3d91';g.textAlign='left';g.textBaseline='middle';g.fillText('東横INN',16,ch*0.45);g.font=F(ch*0.24);g.fillStyle='#8a1c2b';g.textAlign='right';g.fillText('toyoko-inn.com',cw-14,ch*0.62)});
+        plane(t,W,H,bx,by,z0+it.h-1.6,w.nx,w.ny);
+        const t2=tex(2.2,6,(g,cw,ch)=>{g.fillStyle='#0b3d91';g.fillRect(0,0,cw,ch);vert(g,'東横INN'.slice(0,3),cw/2,16,Math.round(cw*0.5),'#fff')});   // 縦の袖看板
+        plane(t2,1.0,3.2,w.mx+w.nx*0.6,w.my+w.ny*0.6,z0+it.h*0.5,w.tx,w.ty);
+      }else if(k==='chikara'){  // 力餅: 赤い壁に、大きな黒い「力餅」と、白い小さな看板
+        const t=tex(2.4,3.4,(g,cw,ch)=>{g.clearRect(0,0,cw,ch);g.fillStyle='#111';g.textAlign='center';g.textBaseline='middle';g.font=SERIF(Math.round(cw*0.7));g.fillText('力',cw/2,ch*0.27);g.fillText('餅',cw/2,ch*0.72)});
+        plane(t,2.4,3.4,w.mx+w.tx*Math.min(2.2,w.L*0.25)+w.nx*0.07,w.my+w.ty*Math.min(2.2,w.L*0.25)+w.ny*0.07,z0+it.h*0.5,w.nx,w.ny,true);
+        const t2=tex(3.2,1.1,(g,cw,ch)=>{g.fillStyle='#f6f3ea';g.fillRect(0,0,cw,ch);g.strokeStyle='#222';g.lineWidth=6;g.strokeRect(8,8,cw-16,ch-16);let fs=fit(g,'力餅家',cw*0.7,ch*0.5,SERIF);g.font=SERIF(fs);g.fillStyle='#111';g.textAlign='center';g.textBaseline='middle';g.fillText('力餅家',cw/2,ch*0.45);g.font=SERIF(ch*0.16);g.fillText('大津名物',cw/2,ch*0.82)});
+        plane(t2,3.2,1.1,w.mx-w.tx*Math.min(2.2,w.L*0.25)+w.nx*0.07,w.my-w.ty*Math.min(2.2,w.L*0.25)+w.ny*0.07,z0+Math.min(it.h-1,4.2),w.nx,w.ny);
+      }else if(k==='smbc'){     // SMBC日興証券: 縦長の白い袖看板に赤いロゴと縦書き
+        const t=tex(1.0,5.2,(g,cw,ch)=>{g.fillStyle='#fff';g.fillRect(0,0,cw,ch);g.strokeStyle='#d4202a';g.lineWidth=8;g.strokeRect(4,4,cw-8,ch-8);
+          g.fillStyle='#d4202a';g.beginPath();g.moveTo(cw*0.18,cw*0.5);g.lineTo(cw*0.5,cw*0.18);g.lineTo(cw*0.5,cw*0.42);g.lineTo(cw*0.82,cw*0.18);g.lineTo(cw*0.82,cw*0.5);g.lineTo(cw*0.5,cw*0.78);g.closePath();g.fill();
+          g.fillStyle='#222';g.textAlign='center';g.textBaseline='middle';g.font=F(cw*0.17);g.fillText('SMBC',cw/2,cw*0.98);vert(g,'日興証券',cw/2,cw*1.15,Math.round(cw*0.56),'#d4202a')});
+        plane(t,1.0,5.2,w.mx+w.nx*0.6,w.my+w.ny*0.6,z0+Math.min(it.h-2.8,5.5),w.tx,w.ty);
+        const t2=tex(5,1.2,(g,cw,ch)=>{g.fillStyle='#f3f3f1';g.fillRect(0,0,cw,ch);g.fillStyle='#d4202a';g.fillRect(0,ch-12,cw,12);let fs=fit(g,'SMBC日興証券',cw*0.8,ch*0.5,F);g.font=F(fs);g.fillStyle='#222';g.textAlign='center';g.textBaseline='middle';g.fillText('SMBC日興証券',cw/2,ch*0.45)});
+        plane(t2,Math.min(5,w.L-1),1.2,bx,by,z0+3.4,w.nx,w.ny);
+      }else if(k==='fm'){       // ファミリーマート: 白地に緑と青の帯
+        const W=Math.min(5.5,w.L-0.8),t=tex(W,1.0,(g,cw,ch)=>{g.fillStyle='#f6f6f4';g.fillRect(0,0,cw,ch);g.fillStyle='#00a040';g.fillRect(0,ch*0.66,cw,ch*0.17);g.fillStyle='#0070c0';g.fillRect(0,ch*0.83,cw,ch*0.17);let fs=fit(g,'FamilyMart',cw*0.8,ch*0.5,F);g.font='italic '+F(fs);g.fillStyle='#0a6e3a';g.textAlign='center';g.textBaseline='middle';g.fillText('FamilyMart',cw/2,ch*0.32)});
+        plane(t,W,1.0,bx,by,z0+3.0,w.nx,w.ny);
+      }else if(k==='clinic'||k==='news'||k==='bank'){   // 医院・新聞店・金融機関: 青い縦長の袖看板
+        const txt=name.replace(/\s+/g,'').slice(0,7)||(k==='news'?'新聞店':k==='bank'?'銀行':'医院'),n=txt.length,fs=64,H=Math.max(2.0,0.34*n+0.6);
+        const t=tex(0.8,H,(g,cw,ch)=>{g.fillStyle=k==='news'?'#f3f6fa':'#1d56a8';g.fillRect(0,0,cw,ch);g.strokeStyle=k==='news'?'#1d56a8':'#fff';g.lineWidth=6;g.strokeRect(6,6,cw-12,ch-12);vert(g,txt,cw/2,(ch-n*fs*1.05)/2,fs*Math.min(1,cw/(fs*1.1)),k==='news'?'#1d56a8':'#fff')});
+        plane(t,0.8,H,w.mx+w.nx*0.55,w.my+w.ny*0.55,z0+3.6+H/2,w.tx,w.ty);
+      }else if(name&&it.lm.kind!=='building'&&generic<24){   // ほかの名前のある店: 名前を書いた横長の看板
+        const [bg,fg]=PAL[Math.floor(hash01(it.n+11)*PAL.length)],txt=name.slice(0,10),W=Math.min(4.6,w.L-0.8);
+        const t=tex(W,1.1,(g,cw,ch)=>{g.fillStyle=bg;g.fillRect(0,0,cw,ch);g.strokeStyle=fg;g.lineWidth=4;g.strokeRect(6,6,cw-12,ch-12);let fs=fit(g,txt,cw-40,ch*0.62,F);g.font=F(fs);g.fillStyle=fg;g.textAlign='center';g.textBaseline='middle';g.fillText(txt,cw/2,ch/2+2)});
+        plane(t,W,1.1,bx,by,z0+3.2,w.nx,w.ny);generic++;
+      }
+    }
+  }catch(e){console.warn('看板を置けませんでした',e)}
+}
+
 function tramTick(){
   if(!TRAMSIG.length)return;
   const clk=clockNow();
-  TRAMSIG.forEach(o=>{const ph=(clk+o.off)%64,on=ph<26?2:ph<29?1:0;o.ls.forEach((l,i)=>l.m.material.color.setHex(i===on?l.c:0x222222))});
+  TRAMSIG.forEach(o=>{const ph=(clk+o.off)%64,on=ph<26?2:ph<29?1:0;o.ls.forEach((l,i)=>l.m.material.color.setHex(i===on?l.c:0x222222));if(o.ar){const m=ph<29?o.tOn:o.tOff;if(o.ar.material.map!==m){o.ar.material.map=m;o.ar.material.needsUpdate=true}}});
 }
 
 function draw(){

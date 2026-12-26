@@ -642,7 +642,7 @@ $('#save').onclick=()=>{
 };
 
 // ===== 道路と踏切(路線データとは別に取得して、keishin-roads.json に保存する) =====
-let roadsOut=null,RC={};try{RC=JSON.parse(localStorage.getItem('otsuR')||'{}')}catch(e){}
+let roadsOut=null,RC={};try{RC=JSON.parse(localStorage.getItem('otsuR3')||'{}')}catch(e){}
 $('#roads').onclick=()=>{ if(lineOut){runRoads(lineOut.points)} else $('#lineFile').click() };
 $('#lineFile').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
@@ -654,7 +654,7 @@ async function runRoads(pts){
   try{
     const lat0=pts[0].lat,lon0=pts[0].lon,n=pts.length,CH=30;
     const XY=pts.map(p=>[(p.lon-lon0)*Math.cos(lat0*RAD)*RAD*R,(p.lat-lat0)*RAD*R]);
-    const ways=new Map(),nodes=new Map();
+    const ways=new Map(),nodes=new Map(),pwork=new Map();
     for(let a=0,k=0;a<n;a+=CH,k++){
       log('道路・踏切 '+(k+1)+'/'+Math.ceil(n/CH));
       let els=RC[k];
@@ -663,13 +663,14 @@ async function runRoads(pts){
         let s0=1e9,s1=-1e9,w0=1e9,w1=-1e9;
         for(let i=a;i<Math.min(n,a+CH+1);i++){const q=pts[i];s0=Math.min(s0,q.lat);s1=Math.max(s1,q.lat);w0=Math.min(w0,q.lon);w1=Math.max(w1,q.lon)}
         const m=0.0018,bb=[s0-m,w0-m*1.2,s1+m,w1+m*1.2].map(v=>v.toFixed(5)).join(',');
-        const q=`[out:json][timeout:40];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|pedestrian|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"](${bb});node["railway"~"^(level_crossing|crossing)$"](${bb}););out geom;`;
+        const q=`[out:json][timeout:40];(way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|service|living_street|pedestrian|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"](${bb});node["railway"~"^(level_crossing|crossing)$"](${bb});node["highway"="traffic_signals"](${bb});node["name"]["shop"](${bb});node["name"]["amenity"](${bb});node["name"]["office"](${bb});node["name"]["tourism"](${bb});node["name"]["healthcare"](${bb});node["name"]["craft"](${bb});way["name"]["building"](${bb});way["name"]["shop"](${bb});way["name"]["tourism"](${bb});way["name"]["amenity"](${bb});way["name"]["office"](${bb}););out geom;`;
         els=(await overpass(q,2)).elements;
-        try{RC[k]=els;localStorage.setItem('otsuR',JSON.stringify(RC))}catch(e){}
+        try{RC[k]=els;localStorage.setItem('otsuR3',JSON.stringify(RC))}catch(e){}
       }
       for(const e of els){
-        if(e.type==='way'&&e.geometry&&e.geometry.length>=2)ways.set(e.id,e);
-        else if(e.type==='node')nodes.set(e.id,e);
+        const tg=e.tags||{};
+        if(e.type==='way'&&e.geometry&&e.geometry.length>=2){if(tg.highway)ways.set(e.id,e);else if(tg.name)pwork.set('w'+e.id,e)}
+        else if(e.type==='node'){if(tg.railway||tg.highway==='traffic_signals')nodes.set(e.id,e);else if(tg.name)pwork.set('n'+e.id,e)}
       }
     }
     // 線路から150m以内の道路だけ残す
@@ -685,20 +686,29 @@ async function runRoads(pts){
       const [k,w]=cls(t.highway),lw=parseFloat(t.width);
       roads.push({k,w:lw>0&&lw<30?lw:w,p});
     }
-    // 踏切: 位置と、その点を通る道路の向き
-    const crossings=[];
+    // 踏切: 位置と、その点を通る道路の向き。交通信号は、位置だけ
+    const crossings=[],signals=[];
     for(const e of nodes.values()){
+      if(e.tags&&e.tags.highway==='traffic_signals'){const sx=(e.lon-lon0)*Math.cos(lat0*RAD)*RAD*R,sy=(e.lat-lat0)*RAD*R;if(near(sx,sy,80))signals.push({x:+sx.toFixed(1),y:+sy.toFixed(1)});continue}
       const x=(e.lon-lon0)*Math.cos(lat0*RAD)*RAD*R,y=(e.lat-lat0)*RAD*R;
       if(!near(x,y,40))continue;
-      const t=e.tags||{};let ang=null,rw=5.5;
+      const t=e.tags||{};if(!t.railway)continue;let ang=null,rw=5.5;
       for(const w of ways.values()){
         const g=w.geometry,i=g.findIndex(q=>Math.abs(q.lat-e.lat)<2e-7&&Math.abs(q.lon-e.lon)<2e-7);
         if(i>=0){const a=g[Math.max(0,i-1)],b=g[Math.min(g.length-1,i+1)];ang=Math.atan2((b.lat-a.lat)*RAD*R,(b.lon-a.lon)*Math.cos(lat0*RAD)*RAD*R);rw=cls((w.tags||{}).highway)[1];break}
       }
       crossings.push({x:+x.toFixed(1),y:+y.toFixed(1),k:t.railway==='level_crossing'?'lc':'ped',ang:ang==null?null:+ang.toFixed(3),w:rw,bar:/full|half|yes/.test(t['crossing:barrier']||'')?1:0});
     }
-    roadsOut={source:'© OpenStreetMap contributors',origin:{lat:lat0,lon:lon0},roads,crossings};
-    log('道路 '+roads.length+'本(頂点 '+roads.reduce((a,r)=>a+r.p.length/2,0)+')、踏切 '+crossings.filter(c=>c.k==='lc').length+'か所、歩行者用の横断 '+crossings.filter(c=>c.k!=='lc').length+'か所');
+    // 名前つきの場所(店・ホテル・医院・事務所など)。線路から70m以内
+    const pois=[];
+    for(const e of pwork.values()){
+      const tg=e.tags;let la,lo;
+      if(e.type==='node'){la=e.lat;lo=e.lon}else{la=e.geometry.reduce((a,g)=>a+g.lat,0)/e.geometry.length;lo=e.geometry.reduce((a,g)=>a+g.lon,0)/e.geometry.length}
+      const x=(lo-lon0)*Math.cos(lat0*RAD)*RAD*R,y=(la-lat0)*RAD*R;if(!near(x,y,70))continue;
+      pois.push({x:+x.toFixed(1),y:+y.toFixed(1),n:tg.name,k:tg.shop||tg.amenity||tg.office||tg.tourism||tg.healthcare||tg.craft||'building',b:tg.brand||'',f:e.type==='way'?1:0});
+    }
+    roadsOut={source:'© OpenStreetMap contributors',origin:{lat:lat0,lon:lon0},roads,crossings,signals,pois};
+    log('道路 '+roads.length+'本(頂点 '+roads.reduce((a,r)=>a+r.p.length/2,0)+')、踏切 '+crossings.filter(c=>c.k==='lc').length+'か所、歩行者用の横断 '+crossings.filter(c=>c.k!=='lc').length+'か所、交通信号 '+signals.length+'か所、名前のある場所 '+pois.length+'か所');
     $('#saveRoads').disabled=false;log('完了。「道路・踏切JSONを保存」を押してください');
   }catch(err){log('エラー:'+err.message)}
   $('#roads').disabled=false;

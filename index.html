@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>大津線 運転体験(テスト版)</title>
+<title>大津線 運転体験(京津線・御陵→びわ湖浜大津)</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:-apple-system,"Hiragino Sans",sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
 canvas{display:block}
@@ -94,7 +94,7 @@ canvas{display:block}
 <div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:乗務員行路完成 12/25</div>
+  <div id="ver">版:行路・車庫の車両 12/26</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -217,7 +217,7 @@ function start(d0,sel){
    const v=$('#ver');if(v&&!v.dataset.base)v.dataset.base=v.textContent;if(v){v.dataset.day=(DATE_O.getMonth()+1)+'月'+DATE_O.getDate()+'日 '+WXD[WX].lbl;v.dataset.snd='';v.innerHTML=v.dataset.base+'<br>'+v.dataset.day}}
 
   if(D.terrain)terrain();else scene.add(ribbon(0,220,-0.45,0x78946a));
-  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();
+  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();parkBuild(d0);
   scene.add(ribbon(0,3.6,-0.12,0x8b857b));      // バラスト
   scene.add(ribbon(-0.7175,0.08,0.13,0xc2c6ca));// レール(標準軌1435mm)
   scene.add(ribbon(0.7175,0.08,0.13,0xc2c6ca));
@@ -528,30 +528,75 @@ function buildDuty(d0,main,duty,rt){
   });
   return out;
 }
-// ダイヤ(運用番号つき)から、乗務員行路を自動で作る。1つの運用の中で「上り→下り→上り」と続く3本を1組にする
-function makeDuties(dg){
-  const g={};
-  dg.trains.forEach(t=>{const m=/運用(\d+)/.exec(t.note||'');if(m)(g[m[1]]=g[m[1]]||[]).push(t)});
-  const first=t=>tsec(t.rows[0][2]||t.rows[0][1]),last=t=>t.rows[t.rows.length-1],has=(t,n)=>t.rows.some(r=>r[0]===n);
-  const duties=[];
-  for(const no in g){
-    const G=g[no].slice().sort((a,b)=>first(a)-first(b));
-    for(let i=0;i+2<G.length;i++){
-      const U1=G[i],D=G[i+1],U2=G[i+2];
-      if(U1.dir!=='up'||D.dir!=='down'||U2.dir!=='up')continue;
-      if(last(U1)[0]!=='御陵'||D.rows[0][0]!=='御陵'||last(D)[0]!=='浜大津'||U2.rows[0][0]!=='浜大津')continue;
-      const u1Shin=U1.rows[0][0]==='四宮',u1Mid=has(U1,'四宮');
-      if(!u1Shin&&!u1Mid)continue;
-      const u2End=last(U2)[0]==='四宮',u2Mid=has(U2,'四宮');
-      if(!u2End&&!u2Mid)continue;
-      const s1=U1.rows.find(r=>r[0]==='四宮'),s2=U2.rows.find(r=>r[0]==='四宮');
-      const startT=s1[2]||s1[1],endT=u2End?(s2[1]||s2[2]):(s2[1]||hmsAdd(s2[2],-60));
-      duties.push({no,start:startT,end:endT,
-        label:`${startT.slice(0,5)}${u1Shin?' 出庫':''} 四宮発 → … → ${endT.slice(0,5)} 四宮${u2End?'止まり・入庫':'着'}`,
-        segs:[{train:U1,from:u1Shin?null:'四宮',to:null},{train:D,from:null,to:null},{train:U2,from:null,to:u2End?null:'四宮'}]});
+// ダイヤから、乗務員行路を自動で作る。運用番号は共用されていて当てにならないので、「着いた駅・時刻」から、同じ編成の次の列車をつなぐ
+// 型A: 四宮→御陵→浜大津→四宮(上りの四宮から)  型B: 四宮→浜大津→御陵→浜大津→四宮(四宮始発の下り)
+// 型C: 浜大津→御陵→浜大津→四宮(浜大津始発の最初の列車。錦織車庫からの回送が入るまでは、ここから始める)  型E: 四宮→御陵→四宮(最終の回送のあと入庫)
+function dutyChain(dg){
+  const MIN=180,MAX=90*60,f=t=>tsec(t.rows[0][2]||t.rows[0][1]),ar=t=>{const l=t.rows[t.rows.length-1];return tsec(l[1]||l[2])};
+  const lastSt=t=>t.rows[t.rows.length-1][0];
+  const ts=dg.trains.slice().sort((x,y)=>f(x)-f(y)||String(x.id).localeCompare(String(y.id))),n=ts.length;
+  const ok=(i,j)=>i!==j&&lastSt(ts[i])===ts[j].rows[0][0]&&f(ts[j])-ar(ts[i])>=MIN&&f(ts[j])-ar(ts[i])<=MAX;
+  const succOf=new Array(n).fill(-1),predOf=new Array(n).fill(-1);   // 列車j の前の列車 predOf[j]
+  // 1) 入庫の回送(御陵→四宮)は、直前に御陵へ着いた列車(到着が最も遅いもの)に先につなぐ
+  ts.forEach((t,j)=>{
+    if(t.type!=='回送'||lastSt(t)!=='四宮'||t.rows[0][0]!=='御陵')return;
+    let bi=-1;
+    for(let i=0;i<n;i++)if(ok(i,j)&&succOf[i]<0&&(bi<0||ar(ts[i])>ar(ts[bi])))bi=i;
+    if(bi>=0){succOf[bi]=j;predOf[j]=bi}
+  });
+  // 2) 残りは、最大の数だけつなぐ(待ち時間が短い組み合わせを先に試す)
+  const adj=ts.map((_,i)=>{const r=[];for(let j=0;j<n;j++)if(ok(i,j))r.push(j);return r.sort((x,y)=>f(ts[x])-f(ts[y]))});
+  const tryK=(i,seen)=>{for(const j of adj[i]){if(seen[j]||predOf[j]>=0&&!ts[j]._k)continue;seen[j]=1;if(predOf[j]<0||(!locked[j]&&tryK(predOf[j],seen))){if(predOf[j]>=0)succOf[predOf[j]]=-1;predOf[j]=i;succOf[i]=j;return true}}return false};
+  const locked=new Array(n).fill(false);ts.forEach((_,j)=>{if(predOf[j]>=0)locked[j]=true});
+  for(let i=0;i<n;i++){
+    if(succOf[i]>=0)continue;
+    const seen=new Array(n).fill(false);
+    for(const j of adj[i]){
+      if(seen[j]||locked[j])continue;seen[j]=1;
+      if(predOf[j]<0){predOf[j]=i;succOf[i]=j;break}
+      const old=predOf[j];if(locked[old])continue;
+      // いまの相手を、ほかの相手に付け替えられるなら、付け替える
+      const alt=adj[old].find(k=>k!==j&&predOf[k]<0&&!locked[k]);
+      if(alt!=null){predOf[alt]=old;succOf[old]=alt;predOf[j]=i;succOf[i]=j;break}
     }
   }
-  return duties.sort((a,b)=>tsec(a.start)-tsec(b.start));
+  const next=new Map(),prev=new Map();
+  ts.forEach((t,i)=>{if(succOf[i]>=0){next.set(t.id,ts[succOf[i]]);prev.set(ts[succOf[i]].id,t)}});
+  return {next,prev,ts};
+}
+function makeDuties(dg){
+  const {next,prev,ts}=dutyChain(dg),duties=[];
+  const L=t=>t.rows[t.rows.length-1],mid=(t,n)=>t.rows.slice(1,-1).some(r=>r[0]===n),hm5=t=>String(t).slice(0,5);
+  const T=t=>({...t,dia:dg.name});
+  const walk=(t,max)=>{const q=[t];let c=t;while(q.length<max){if(L(c)[0]==='四宮')break;const n=next.get(c.id);if(!n)break;q.push(n);c=n}return q};
+  const endOk=q=>{const l=q[q.length-1];return L(l)[0]==='四宮'||(l.dir==='up'&&mid(l,'四宮'))};
+  const mk=(kind,q,fromShin,force)=>{
+    if(!force&&!endOk(q))return;
+    const first=q[0],last=q[q.length-1],depot=L(last)[0]==='四宮',part=!depot&&last.dir==='up'&&mid(last,'四宮');
+    const r0=first.rows[0],sRow=fromShin?first.rows.find(r=>r[0]==='四宮'):r0,startT=sRow[2]||sRow[1];
+    let endT;
+    if(depot||!part)endT=L(last)[1]||L(last)[2];
+    else{const r=last.rows.find(r=>r[0]==='四宮');endT=r[1]||hmsAdd(r[2],-60)}
+    const endName=depot||part?'四宮':L(last)[0];
+    const out=first.rows[0][0]==='四宮'&&!fromShin;
+    const segs=q.map((t,i)=>({train:T(t),from:i===0&&fromShin?'四宮':null,to:(i===q.length-1&&part)?'四宮':null}));
+    duties.push({kind,no:(/運用(\d+)/.exec(first.note||'')||[])[1]||'',start:startT,end:endT,
+      label:`${hm5(startT)}${out?' 出庫':''} ${fromShin||out?'四宮':first.rows[0][0]}発 → … → ${hm5(endT)} ${endName}${depot?'止まり・入庫':'着'}`,segs});
+  };
+  for(const t of ts){
+    const s0=t.rows[0][0];
+    if(t.dir==='down'&&s0==='四宮')mk('B',walk(t,4),false);                                   // 四宮始発の下り
+    else if(t.dir==='up'&&s0==='四宮')mk('A',walk(t,3),false);                               // 四宮始発の上り(出庫)
+    else if(t.dir==='up'&&mid(t,'四宮'))mk('A',walk(t,3),true);                              // 上りの四宮から
+    if(t.dir==='up'&&s0==='浜大津'&&!prev.get(t.id))mk('C',walk(t,3),false);                  // 浜大津始発の最初の列車(0501など)
+  }
+  // どの行路にも入らなかった列車は、その列車から始まる行路を作る(行路は必ずつなぐ)
+  const used=new Set();duties.forEach(u=>u.segs.forEach(sg=>used.add(sg.train.id)));
+  for(const t of ts)if(!used.has(t.id)){
+    const q=walk(t,3);mk('F',q,false,true);
+    q.forEach(x=>used.add(x.id));
+  }
+  return duties.sort((a,b)=>tsec(a.start)-tsec(b.start)||a.kind.localeCompare(b.kind));
 }
 
 function selectRoute(d0,main,sel){
@@ -843,7 +888,7 @@ function showMenu(d){
       msg('<div style="font-size:3.4vh;margin-bottom:1vh">乗務員行路:ダイヤを選んでください</div>'+DIAGRAM.dias.map((dg,j)=>`<button onclick="pickDuty(${j})">${dg.name}<br><small>${makeDuties(dg).length}行路</small></button>`).join('')+back);
       window.pickDuty=j=>{
         const dg=DIAGRAM.dias[j],ds=makeDuties(dg);
-        msg(`<div style="font-size:3.2vh;margin-bottom:1vh">${dg.name}:行路を選んでください</div><div class="trl">`+ds.map((u,m)=>`<button onclick="pickDutyGo(${m})">${u.label}<br><small>運用${u.no}・${u.segs.map(s=>s.train.id).join(' → ')}</small></button>`).join('')+'</div>'+back);
+        msg(`<div style="font-size:3.2vh;margin-bottom:1vh">${dg.name}:行路を選んでください</div><div class="trl">`+ds.map((u,m)=>`<button onclick="pickDutyGo(${m})">${u.label}<br><small>${u.segs.map(s=>s.train.id).join(' → ')}</small></button>`).join('')+'</div>'+back);
         window.pickDutyGo=m=>{msg('');start(d,{...x,n:'乗務員行路 '+ds[m].label,duty:{...ds[m],dia:dg.name}})};
       };
       return;
@@ -1196,6 +1241,22 @@ function buildOpp(g){
     res.push({id:t.id,up,bp,t0:bp[0].t-120,t1:bp[bp.length-1].t+90,k,dest:up?(last==='御陵'?'太秦天神川':last):last});
   }
   return res;
+}
+// 四宮車庫(車庫2)に、入庫済みの800系を1編成、停めておく。入庫・出庫のときに隣の線路に見える
+let parked=[];
+function parkBuild(d0){
+  parked.forEach(m=>scene.remove(m));parked=[];
+  try{
+    const rts=d0.routes;if(!rts||rts.length<2)return;
+    const leg=rts[1].legs[rts[1].legs.length-1],pts=fixZ(leg.map(p=>({...p,tun:0}))),Lr=pts[pts.length-1].s,sf=Lr-2.0;
+    const m=makeTrainModel({k:5});scene.add(m);parked.push(m);
+    m.children.forEach((car,i)=>{
+      const sOf=Math.max(0,sf-OFF[i]);let k=0;while(k<pts.length-2&&pts[k+1].s<sOf)k++;
+      const a=pts[k],b=pts[k+1],f=(sOf-a.s)/((b.s-a.s)||1);
+      const pos=new THREE.Vector3(a.x+(b.x-a.x)*f,a.z+(b.z-a.z)*f,-(a.y+(b.y-a.y)*f));
+      car.position.copy(pos);car.lookAt(pos.clone().add(new THREE.Vector3(b.x-a.x,b.z-a.z,-(b.y-a.y)).normalize()));
+    });
+  }catch(e){console.warn('車庫の車両を置けませんでした',e)}
 }
 function oppFrontS(tr,t){
   const bp=tr.bp;

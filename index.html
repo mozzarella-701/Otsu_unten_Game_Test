@@ -94,7 +94,7 @@ canvas{display:block}
 <div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:画質の自動調整・車庫の向き 12/27</div>
+  <div id="ver">版:留置車両の消灯 12/27</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -218,7 +218,7 @@ function start(d0,sel){
 
   if(D.terrain)terrain();else scene.add(ribbon(0,220,-0.45,0x78946a));
   {const kk=MAIN.stations.find(x=>x.name==='上栄町');TRAM_S0=kk?kk.s-30:1e9}
-  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();tramBuild();signsBuild();DEP0=d0;DEPOT_R=Math.random()<0.5?0:1;parkBuild(d0,0);
+  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();tramBuild();signsBuild();DEP0=d0;DEPOT_R=Math.random()<0.5?0:1;parkBuild(d0,0);depotBoards(d0);
   scene.add(ribbon(0,3.6,-0.12,0x8b857b));      // バラスト
   scene.add(ribbon(-0.7175,0.08,0.13,0xc2c6ca));// レール(標準軌1435mm)
   scene.add(ribbon(0.7175,0.08,0.13,0xc2c6ca));
@@ -1289,11 +1289,12 @@ function makeTrainModel(tr){
       [-0.95,0.95].forEach(dz=>{const ax=new THREE.Mesh(new THREE.CylinderGeometry(0.43,0.43,1.5,14),new THREE.MeshLambertMaterial({color:0x262626}));ax.rotation.z=Math.PI/2;ax.position.set(0,0.43,zb+dz);car.add(ax)})});
     // 前面(先頭車のみ。写真804から作図した絵を、輪郭の外を透明にして貼る)
     if(d.cab){
-      const fc=cached('f'+tr.dest+nums[d.cab==='L'?0:3],()=>texOf(frontCanvas(tr.dest,DEST_EN[tr.dest]||'',nums[d.cab==='L'?0:3])));
+      const dst=tr.park?'':tr.dest;   // 留置車両は、行先表示(LED)を消している
+      const fc=cached('f'+dst+nums[d.cab==='L'?0:3],()=>texOf(frontCanvas(dst,DEST_EN[dst]||'',nums[d.cab==='L'?0:3])));
       const fp=new THREE.Mesh(new THREE.PlaneGeometry(2.5,3.39),new THREE.MeshBasicMaterial({map:fc,transparent:true,alphaTest:0.4}));
       fp.position.set(0,0.1+1.695,d.cab==='L'?half+0.02:-half-0.02);if(d.cab==='R')fp.rotation.y=Math.PI;car.add(fp);
-      // 前照灯(大)と標識灯(小)。位置は仮
-      [[-0.9,1.05,0.2,0xffffff],[0.9,1.05,0.2,0xffffff],[-0.9,1.42,0.11,0xfff0b8],[0.9,1.42,0.11,0xfff0b8]].forEach(([x,y,r,c])=>{
+      // 前照灯(大)と標識灯(小)。位置は仮。留置車両は、前の灯を消して、後ろの端だけ赤い後部の灯をつける
+      (tr.park?(d.cab==='R'?[[-0.9,1.05,0.1,0xff2a1a],[0.9,1.05,0.1,0xff2a1a]]:[]):[[-0.9,1.05,0.2,0xffffff],[0.9,1.05,0.2,0xffffff],[-0.9,1.42,0.11,0xfff0b8],[0.9,1.42,0.11,0xfff0b8]]).forEach(([x,y,r,c])=>{
         const lm=new THREE.Mesh(new THREE.CircleGeometry(r,16),new THREE.MeshBasicMaterial({color:c,side:THREE.DoubleSide}));
         lm.position.set(x,y,d.cab==='L'?half+0.05:-half-0.05);if(d.cab==='R')lm.rotation.y=Math.PI;car.add(lm)});
     }else{ // 中間車の連結面(幌)
@@ -1334,7 +1335,7 @@ function buildOpp(g){
     });
     if(bp.length<2)continue;
     const k=(Array.from(t.id).reduce((a,c)=>a+c.charCodeAt(0),0)%7)+1,last=t.rows[t.rows.length-1][0];
-    res.push({id:t.id,up,bp,t0:bp[0].t-120,t1:bp[bp.length-1].t+90,k,dest:up?(last==='御陵'?'太秦天神川':last):last});
+    res.push({id:t.id,up,bp,t0:bp[0].t-120,t1:bp[bp.length-1].t+90,k,dest:t.type==='回送'?'回送':(up?(last==='御陵'?'太秦天神川':last):last)});
   }
   return res;
 }
@@ -1357,6 +1358,37 @@ function depotCount(diaName,t){
   }
   return Math.max(0,n);
 }
+// 四宮車庫配置図(鉄道ピクトリアル2022年10月号臨時増刊)にもとづく、線路の番号(1〜6番線)と、土木専用線
+function trackPath(poly){
+  const pts=[];let acc=0;
+  for(let i=0;i<poly.length-1;i++){const dx=poly[i+1][0]-poly[i][0],dy=poly[i+1][1]-poly[i][1],l=Math.hypot(dx,dy),m=Math.max(1,Math.ceil(l/5));for(let j=0;j<m;j++)pts.push({x:poly[i][0]+dx*j/m,y:poly[i][1]+dy*j/m,z:0,s:acc+l*j/m,tun:0});acc+=l}
+  const e=poly[poly.length-1];pts.push({x:e[0],y:e[1],z:0,s:acc,tun:0});return fixZ(pts);
+}
+function depotBoards(d0){
+  try{
+    const slots=depotSlots(d0);if(slots.length<6)return;
+    const rt=d0.routes&&d0.routes[0],pl=rt&&rt.legs[rt.legs.length-1];
+    const ent=[];slots.forEach((q,i)=>{if(i>0)ent.push({num:6-i,poly:q})});
+    if(pl)ent.push({num:6,poly:pl.map(q=>[q.x,q.y])});
+    const at=(fp,s)=>{let j=0;while(j<fp.length-2&&fp[j+1].s<s)j++;const a=fp[j],b=fp[j+1],f=Math.max(0,Math.min(1,(s-a.s)/((b.s-a.s)||1)));return {x:a.x+(b.x-a.x)*f,y:a.y+(b.y-a.y)*f,z:a.z+(b.z-a.z)*f,tx:b.x-a.x,ty:b.y-a.y}};
+    const rod=new THREE.MeshLambertMaterial({color:0x5c6166});
+    for(const e of ent){
+      const fp=trackPath(e.poly),Lr=fp[fp.length-1].s,sf=Math.max(0,Lr-3-OFF[OFF.length-1]-8.7),q=at(fp,Math.max(0,sf-2)),tl=Math.hypot(q.tx,q.ty)||1;
+      const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');g.fillStyle='#f3efe0';g.fillRect(0,0,128,128);g.strokeStyle='#1b1d1f';g.lineWidth=8;g.strokeRect(4,4,120,120);g.fillStyle='#1b1d1f';g.font='900 96px serif';g.textAlign='center';g.textBaseline='middle';g.fillText(String(e.num),64,70);
+      const m=new THREE.Mesh(new THREE.PlaneGeometry(0.9,0.9),new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(c),side:THREE.DoubleSide}));
+      m.position.set(q.x,q.z+5.6,-q.y);m.rotation.y=Math.atan2(-q.tx/tl,q.ty/tl);scene.add(m);          // 西(駅の側)を向く
+      const r=new THREE.Mesh(new THREE.BoxGeometry(0.05,1.4,0.05),rod);r.position.set(q.x,q.z+6.65,-q.y);scene.add(r);
+    }
+    // 土木専用線: 黄色い軌道モータカー
+    const fp=trackPath(slots[0]),Lr=fp[fp.length-1].s,yel=new THREE.MeshLambertMaterial({color:0xe9b50f}),blk=new THREE.MeshLambertMaterial({color:0x2a2c2e});
+    for(const [off,len,h] of [[4.5,5.2,2.9],[11.5,3.6,2.3]]){
+      const q=at(fp,Math.max(0,Lr-off-len/2)),tl=Math.hypot(q.tx,q.ty)||1,body=new THREE.Mesh(new THREE.BoxGeometry(len,h,2.5),yel),base=new THREE.Mesh(new THREE.BoxGeometry(len*0.9,0.5,2.2),blk);
+      body.position.set(q.x,q.z+0.5+h/2,-q.y);base.position.set(q.x,q.z+0.5,-q.y);
+      const rot=Math.atan2(q.ty/tl,q.tx/tl);body.rotation.y=rot;base.rotation.y=rot;scene.add(body);scene.add(base);
+    }
+  }catch(e){console.warn('車庫の番線札を置けませんでした',e)}
+}
+
 function parkUpdate(g){
   const dia=(legList.find(x=>x.run&&x.run.dia)||{run:{}}).run.dia;
   const n=dia?depotCount(dia,g.clk!=null?g.clk+480+1:clockNow()-1):2;   // 出庫は「発車のあと」、入庫は「入庫の前」の、残っている本数
@@ -1381,15 +1413,16 @@ function parkBuild(d0,n){
   parked.forEach(m=>scene.remove(m));parked=[];
   try{
     if(!d0||!n)return;
-    const slots=depotSlots(d0);
-    // 並べる順番(奥の線路から)。ばらけて見えるように、一つ飛ばしで使う
-    const order=slots.map((_,i)=>i).sort((a,b)=>(a%2)-(b%2)||a-b);
-    for(let k=0;k<Math.min(n,slots.length);k++){
+    const slots=depotSlots(d0);                 // 南→北: [土木専用線, 5番, 4番, 3番, 2番, 1番]
+    const full=slots.length>=6;
+    // 留置は、写真のとおり、2・3・4・5番線から使い、5本目に1番線を使う(6番線は自分の列車の線路)
+    const order=full?[4,3,2,1,5]:slots.map((_,i)=>i);
+    for(let k=0;k<Math.min(n,order.length);k++){
       const poly=slots[order[k]],pts=[];let acc=0;
       // 5mごとの点にして、地面の高さに合わせる
       for(let i=0;i<poly.length-1;i++){const dx=poly[i+1][0]-poly[i][0],dy=poly[i+1][1]-poly[i][1],l=Math.hypot(dx,dy),m=Math.max(1,Math.ceil(l/5));for(let j=0;j<m;j++)pts.push({x:poly[i][0]+dx*j/m,y:poly[i][1]+dy*j/m,z:0,s:acc+l*j/m,tun:0});acc+=l}
       const e=poly[poly.length-1];pts.push({x:e[0],y:e[1],z:0,s:acc,tun:0});
-      const fp=fixZ(pts),Lr=fp[fp.length-1].s,mdl=makeTrainModel({k:5+k});scene.add(mdl);parked.push(mdl);
+      const fp=fixZ(pts),Lr=fp[fp.length-1].s,mdl=makeTrainModel({k:5+k,park:true,dest:''});scene.add(mdl);parked.push(mdl);
       // 写真のとおり、先頭を駅側(西)に向け、行き止まり(東)の手前に後ろ(尾)をそろえて停める
       const sf=Math.max(0,Lr-3.0-OFF[OFF.length-1]-8.7);
       mdl.children.forEach((car,i)=>{

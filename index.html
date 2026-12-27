@@ -94,7 +94,7 @@ canvas{display:block}
 <div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:留置車両の消灯 12/27</div>
+  <div id="ver">版:走行音の場所 12/27</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -218,7 +218,7 @@ function start(d0,sel){
 
   if(D.terrain)terrain();else scene.add(ribbon(0,220,-0.45,0x78946a));
   {const kk=MAIN.stations.find(x=>x.name==='上栄町');TRAM_S0=kk?kk.s-30:1e9}
-  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();tramBuild();signsBuild();DEP0=d0;DEPOT_R=Math.random()<0.5?0:1;parkBuild(d0,0);depotBoards(d0);
+  buildings();tunnels();second();tracksOSM();platformsOSM();buildTrackSegs();roadsBuild();crossBuild();tramBuild();signsBuild();DEP0=d0;DEPOT_R=Math.random()<0.5?0:1;PARK_N=-1;parkBuild(d0,[]);depotBoards(d0);
   scene.add(ribbon(0,3.6,-0.12,0x8b857b));      // バラスト
   scene.add(ribbon(-0.7175,0.08,0.13,0xc2c6ca));// レール(標準軌1435mm)
   scene.add(ribbon(0.7175,0.08,0.13,0xc2c6ca));
@@ -507,15 +507,20 @@ function buildSeg(d0,main,kind,run,rt,opt){
   const ml=mainLeg(d0,main,kind,run),legs=[];
   if(!run||!rt)return [ml];
   const rw=run.rows,startShin=opt.out&&rw[0][0]==='四宮',endShin=opt.in&&rw[rw.length-1][0]==='四宮';
-  const hy=(startShin&&kind==='down')?shin1(d0,main,rt):null;
-  if(hy){hy.main.run=run;hy.main.trainNo=ml.trainNo;legs.push(...hy.pre,hy.approach,hy.main)}
+  const r0=rw[0],fd=tsec(r0[2]||r0[1]),rl=rw[rw.length-1],fa=tsec(rl[1]||rl[2]);
+  // 使う車庫の線路: 出庫は留置している線路のどれか、入庫は空いている線路のどれか
+  const pOut=startShin?depotPlan(run.dia,'out',fd):null,pIn=endShin?depotPlan(run.dia,'in',fa):null;
+  const rtOut=pOut?(routeForTrack(d0,pOut.player)||rt):rt,rtIn=pIn?(routeForTrack(d0,pIn.player)||rt):rt;
+  const hy=(startShin&&kind==='down')?shin1(d0,main,rtOut):null;
+  const tagD=(arr,plan)=>{arr.forEach(g=>{if(g.sig==='shunt')g.depot=plan.occ});return arr};
+  if(hy){hy.main.run=run;hy.main.trainNo=ml.trainNo;legs.push(...tagD(hy.pre,pOut),tagD([hy.approach],pOut)[0],hy.main)}
   else{
-    if(startShin){const ol=shuntLegs(rt,'out');if(kind==='up')extendOutToStop(ol,ml);legs.push(...ol)}
+    if(startShin){const ol=shuntLegs(rtOut,'out');if(kind==='up')extendOutToStop(ol,ml);legs.push(...tagD(ol,pOut))}
     legs.push(ml);
   }
-  if(endShin)legs.push(...shuntLegs(rt,'in'));
+  if(endShin)legs.push(...tagD(shuntLegs(rtIn,'in'),pIn));
   // 時計: 出庫は発車の8分前から、入庫は終着の時刻からそのまま続ける
-  const r0=rw[0],fd=tsec(r0[2]||r0[1]);let first=true;
+  let first=true;
   const mi=legs.findIndex(x=>x.sig==='main');
   legs.forEach((g,i)=>{
     if(g.sig!=='shunt')return;
@@ -653,6 +658,7 @@ function startLeg(k){
   }else LIMR=LIM;
   applyRun(g.run,g);
   if(g.sig==='shunt'&&(g.clk!=null||(legList[k-1]&&legList[k-1].sig==='main')))parkUpdate(g);
+  if(g.sig!=='shunt'){PARK_N=-1;parkRefresh(true)}
   for(const k in oppModels){scene.remove(oppModels[k]);delete oppModels[k]}
   oppTrains=g.sig==='main'?buildOpp(g):[];
   legObjs.forEach(o=>scene.remove(o));legObjs=[];
@@ -1389,10 +1395,53 @@ function depotBoards(d0){
   }catch(e){console.warn('車庫の番線札を置けませんでした',e)}
 }
 
+const DEPOT_ORDER=[2,3,4,5,1,6];   // 留置は、2・3・4・5番線から使い、そのあと1番線、6番線の順
+let PARK_N=-1;
 function parkUpdate(g){
-  const dia=(legList.find(x=>x.run&&x.run.dia)||{run:{}}).run.dia;
-  const n=dia?depotCount(dia,g.clk!=null?g.clk+480+1:clockNow()-1):2;   // 出庫は「発車のあと」、入庫は「入庫の前」の、残っている本数
-  parkBuild(DEP0,n);
+  if(g.depot)parkBuild(DEP0,g.depot);      // 入庫・出庫の入換: 自分の使う線路を除いた、留置している線路の番号
+}
+// 自分の列車が走っているあいだも、車庫に留置している編成が見えるようにする(出庫・入庫で本数が変わる)
+let parkClk=0;
+function parkRefresh(force){
+  const now=performance.now();if(!force&&now-parkClk<3000)return;parkClk=now;
+  const g=legList[legNo];if(!g||g.sig==='shunt'||!DEP0)return;
+  const dia=(legList.find(x=>x.run&&x.run.dia)||{run:{}}).run.dia;if(!dia||!DIAGRAM)return;
+  const n=Math.min(6,depotCount(dia,clockNow()));
+  if(n!==PARK_N){PARK_N=n;parkBuild(DEP0,DEPOT_ORDER.slice(0,n))}
+}
+// 車庫の線路の番号(1〜6)ごとの線路(西→東)
+function depotTrackPoly(d0,t){
+  const sl=depotSlots(d0);
+  if(t>=1&&t<=5)return sl.length>=6?sl[6-t]:null;
+  const rt=d0.routes&&d0.routes[0],pl=rt&&rt.legs[rt.legs.length-1];
+  return pl?pl.map(q=>[q.x,q.y]):null;
+}
+// 指定した番線へ入る経路: 6番線は、もとの入換の経路。ほかの番線は、車庫の入口の線を、その線路の西の端まで進み、そこから線路にそって東へ
+function routeForTrack(d0,t){
+  const rt0=d0.routes&&d0.routes[0];if(!rt0)return null;
+  const fallback={...rt0,toName:'6番線',track:6};
+  if(t===6)return fallback;
+  const poly=depotTrackPoly(d0,t);if(!poly)return fallback;
+  const lead=rt0.legs[rt0.legs.length-1];let j=0,bd=1e9;
+  lead.forEach((p,i)=>{const d=Math.hypot(p.x-poly[0][0],p.y-poly[0][1]);if(d<bd){bd=d;j=i}});
+  if(bd>16)return fallback;
+  const raw=lead.slice(0,j+1).map(p=>[p.x,p.y,p.z]).concat(poly.slice(1).map(q=>[q[0],q[1],lead[j].z])),cum=[0];
+  for(let i=1;i<raw.length;i++)cum.push(cum[i-1]+Math.hypot(raw[i][0]-raw[i-1][0],raw[i][1]-raw[i-1][1]));
+  const tot=cum[cum.length-1],out=[];let k=0;
+  for(let d=0;d<=tot+0.01;d+=5){
+    while(k<raw.length-2&&cum[k+1]<d)k++;
+    const a=raw[k],b=raw[k+1],f=(d-cum[k])/((cum[k+1]-cum[k])||1);
+    out.push({...lead[0],x:a[0]+(b[0]-a[0])*f,y:a[1]+(b[1]-a[1])*f,z:a[2]+(b[2]-a[2])*f,s:d,grade:0,r:null,tun:0});
+  }
+  return {...rt0,legs:rt0.legs.slice(0,-1).concat([out]),toName:t+'番線',track:t};
+}
+// 入庫・出庫で使う線路を決める: 出庫は、留置している(止まっている)線路のどれか。入庫は、空いている線路のどれか(土木専用線には入れない)
+function depotPlan(dia,kind,t){
+  const n=dia&&DIAGRAM?depotCount(dia,kind==='out'?t+1:t-1):2;
+  let occ,player;
+  if(kind==='out'){const c=Math.min(6,n+1);occ=DEPOT_ORDER.slice(0,c);player=occ[Math.floor(Math.random()*occ.length)];occ=occ.filter(x=>x!==player)}
+  else{const c=Math.min(6,n);occ=DEPOT_ORDER.slice(0,c);const free=DEPOT_ORDER.filter(x=>!occ.includes(x));player=free.length?free[Math.floor(Math.random()*free.length)]:6}
+  return {occ,player};
 }
 // 車庫の線路(OSMの「yard」の線)のうち、東の行き止まりが並んでいるものを、留置の場所にする。自分の列車が使う車庫1の線路は除く
 function depotSlots(d0){
@@ -1409,21 +1458,14 @@ function depotSlots(d0){
   for(const p of ends){const e=p[p.length-1];if(out.every(o=>Math.hypot(o[o.length-1][0]-e[0],o[o.length-1][1]-e[1])>=3.9))out.push(p)}
   return out;
 }
-function parkBuild(d0,n){
+function parkBuild(d0,tracks){
   parked.forEach(m=>scene.remove(m));parked=[];
   try{
-    if(!d0||!n)return;
-    const slots=depotSlots(d0);                 // 南→北: [土木専用線, 5番, 4番, 3番, 2番, 1番]
-    const full=slots.length>=6;
-    // 留置は、写真のとおり、2・3・4・5番線から使い、5本目に1番線を使う(6番線は自分の列車の線路)
-    const order=full?[4,3,2,1,5]:slots.map((_,i)=>i);
-    for(let k=0;k<Math.min(n,order.length);k++){
-      const poly=slots[order[k]],pts=[];let acc=0;
-      // 5mごとの点にして、地面の高さに合わせる
-      for(let i=0;i<poly.length-1;i++){const dx=poly[i+1][0]-poly[i][0],dy=poly[i+1][1]-poly[i][1],l=Math.hypot(dx,dy),m=Math.max(1,Math.ceil(l/5));for(let j=0;j<m;j++)pts.push({x:poly[i][0]+dx*j/m,y:poly[i][1]+dy*j/m,z:0,s:acc+l*j/m,tun:0});acc+=l}
-      const e=poly[poly.length-1];pts.push({x:e[0],y:e[1],z:0,s:acc,tun:0});
-      const fp=fixZ(pts),Lr=fp[fp.length-1].s,mdl=makeTrainModel({k:5+k,park:true,dest:''});scene.add(mdl);parked.push(mdl);
-      // 写真のとおり、先頭を駅側(西)に向け、行き止まり(東)の手前に後ろ(尾)をそろえて停める
+    if(!d0||!tracks||!tracks.length)return;
+    for(const t of tracks){
+      const poly=depotTrackPoly(d0,t);if(!poly)continue;
+      const fp=trackPath(poly),Lr=fp[fp.length-1].s,mdl=makeTrainModel({k:5+t,park:true,dest:''});scene.add(mdl);parked.push(mdl);
+      // 写真のとおり、先頭を駅の側(西)に向け、行き止まり(東)の手前に後ろ(尾)をそろえて停める
       const sf=Math.max(0,Lr-3.0-OFF[OFF.length-1]-8.7);
       mdl.children.forEach((car,i)=>{
         const sOf=Math.min(Lr,sf+OFF[i]);let j=0;while(j<fp.length-2&&fp[j+1].s<sOf)j++;
@@ -1531,7 +1573,8 @@ async function sndLoad(){
   for(const n of ['run_a','run_b','stop']){
     if(SND.buf[n])continue;
     try{
-      const r=await fetch('sound/'+n+'.wav');
+      let r=await fetch('sound/'+n+'.wav');
+      if(!r.ok)r=await fetch(n+'.wav');   // sound フォルダが無いとき、ほかのファイルと同じ場所(リポジトリの直下)も探す
       if(!r.ok){SND.err=n+':見つかりません('+r.status+')';continue}
       const ab=await r.arrayBuffer();
       SND.buf[n]=await new Promise((ok,ng)=>{const q=AC.decodeAudioData(ab,ok,ng);if(q&&q.then)q.then(ok,ng)});
@@ -1870,6 +1913,7 @@ function tramTick(){
 }
 
 function draw(){
+  parkRefresh();
   tramTick();
   crossTick();
   sndTick();

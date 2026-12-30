@@ -101,7 +101,7 @@ canvas{display:block}
 <div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:管理者の鍵を変更 12/29</div>
+  <div id="ver">版:700形の紙スタフ 12/30</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -134,7 +134,7 @@ canvas{display:block}
     <div class="cap" style="left:29%;top:90%">マスコン</div>
     <div class="cap" style="left:61%;top:90%">ブレーキ</div>
     <div class="plate" style="left:calc(34.5% + 5.5vh);top:.6%">805</div>
-    <div class="plate" style="left:calc(34.5% + 13.5vh);top:33%;background:#f2e6a8">4連</div>
+    <div class="plate" id="plN" style="left:calc(34.5% + 13.5vh);top:33%;background:#f2e6a8">4連</div>
     <button id="eb" data-a="eb"></button>
     <div class="doors"><button id="dL">左 開</button><button id="dC">閉</button><button id="dR">右 開</button></div>
   </div>
@@ -156,8 +156,9 @@ Promise.all([
   fetch('keishin-line.json?v='+Date.now()).then(r=>{if(!r.ok)throw 0;return r.json()}),
   fetch('keishin-diagram.json?v='+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null),
   fetch('keishin-roads.json?v='+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null),
-  fetch('keishin-shops.json?v='+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null)
-]).then(([d,dg,rd,sh])=>{DIAGRAM=dg;ROADS=rd;SHOPS=sh;showMenu(d)})
+  fetch('keishin-shops.json?v='+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null),
+  fetch('keishin-scenarios.json?v='+Date.now()).then(r=>r.ok?r.json():null).catch(()=>null)
+]).then(([d,dg,rd,sh,sc])=>{DIAGRAM=dg;ROADS=rd;SHOPS=sh;SCNJ=sc;showMenu(d)})
  .catch(()=>msg('keishin-line.json が見つかりません。<br>路線データ作成ページで「路線JSONを保存」して、このフォルダにアップロードしてください。'));
 
 function basis(t){
@@ -317,7 +318,8 @@ function upOnWrongSide(u,main){
 
 // ================= 制限速度表(運転士のメモをそのままデータ化) =================
 const BASE_LIM=70;     // 「制限解除」= 70km/h
-const TRAIN_LEN=68;    // 「全車両が通過で」の編成長(m)
+let TRAIN_LEN=68;    // 「全車両が通過で」の編成長(m)。700形(2両)のときは34m
+let VEH={k:'800',acc:1,len:68,label:'4連'};
 // 規則は進行方向の順に並べる。各規則の制限は、次の規則の位置まで続く
 //  dep:駅の出発(停止位置)から / pre:駅の停止位置の手前○mから / at:駅の停止位置から○m先 / whole:〃(全車両が通過してから)
 //  curveEnd:次のカーブを抜け切った所から / curveIn:次のカーブに入る所から / sharp:2駅の間で一番きついカーブに入る所から
@@ -651,7 +653,13 @@ function selectRoute(d0,main,sel){
   trainNo=sel.run?sel.run.id+(sel.run.note?' '+sel.run.note.replace(/\s*[入出]庫\S*/g,''):''):(sel.k==='down'||sel.k==='up')?'':'';
   legList=[];
   const rt=sel.rt||(d0.routes&&d0.routes[0]);
-  if(sel.k==='duty')legList=buildDuty(d0,main,sel.duty,rt);
+  if(sel.k==='scn'){
+    legList=buildScenario(d0,main,sel.scn);
+    const sc=sel.scn;
+    if(sc.date){const m=/^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(sc.date);if(m){DATE_O=new Date(+m[1],+m[2]-1,+m[3]);envT=-1e9;admWx(WX)}}   // シナリオの日付(太陽の位置)
+    if(sc.marker){lampM=true;setLampBtn()}   // 列車標識(白)点灯
+  }
+  else if(sel.k==='duty')legList=buildDuty(d0,main,sel.duty,rt);
   else if(sel.k==='down'||sel.k==='up')legList=buildSeg(d0,main,sel.k,sel.run,rt,{out:true,in:true});
   else legList=shuntLegs(sel.r,sel.k);
   legList.forEach(g=>{g.chain=legList.length>1});
@@ -671,6 +679,8 @@ function startLeg(k){
     let v=p.r?Math.round(4.2*Math.sqrt(Math.abs(p.r))/5)*5:999;
     v=Math.min(v,g.vmax);if(g.slow&&p.s>=g.slow.from&&p.s<=g.slow.to)v=Math.min(v,g.slow.v);return v;
   });
+  {const vk=(g.run&&g.run.veh)||g.veh||(g.sig==='shunt'?VEH.k:null)||'800';   // 車両: 700形は2両(約34m)・加速はやや控えめ
+   VEH=vk==='700'?{k:'700',acc:0.85,len:34,label:'2連'}:{k:'800',acc:1,len:68,label:'4連'};TRAIN_LEN=VEH.len;const pl=$('#plN');if(pl)pl.textContent=VEH.label}
   stns=g.stations.map(x=>({...x})).sort((a,b)=>a.s-b.s);
   stns.forEach(x=>{if(x.tgt==null)x.tgt=x.p1!=null?x.p1-2:x.s;x.tgt=Math.max(0,Math.min(x.tgt,L-3))}); // 停止目標=ホームの進行方向の端の手前2m(路線の終端より手前)
   if(PREVPOS&&stns.length&&(g.sig==='shunt'||(legList[k-1]&&legList[k-1].sig==='shunt'))){   // 入換の前後だけ   // 切り替え前に止まっていた位置と、新しい線路の出発位置が近いとき(25m未満)は、その位置から、なめらかにつなぐ
@@ -709,7 +719,7 @@ function startLeg(k){
   });
   clearSigs();makeSigs(g);
   st.s=stns[0].tgt;st.v=0;st.idx=1;st.dwell=4;st.auto=false;st.brkStop=false;
-  needDoors=g.sig==='main'&&!(g.run&&g.run.type==='回送')&&!ADM.noDoor;st.doorL=st.doorR=false;st.doorDone=true;st.finalWait=false;st.openT=0;st.errs=new Set();
+  needDoors=((g.sig==='main'&&!(g.run&&g.run.type==='回送'))||!!g.doorEnd)&&!ADM.noDoor;st.doorL=st.doorR=false;st.doorDone=true;st.finalWait=false;st.openT=0;st.errs=new Set();
   buildTims();
 }
 window.cabChange=()=>{
@@ -1013,8 +1023,8 @@ function reverseData(d){
 }
 function showMenu(d){
   MENU_D=d;
-  const RALL=[{n:'乗務員行路',sub:'四宮 → 御陵 → 浜大津 → 四宮(おすすめ)',k:'duty'},{n:'京津線 下り',sub:'御陵 → びわ湖浜大津',k:'down'},{n:'京津線 上り',sub:'びわ湖浜大津 → 御陵',k:'up'}];
-  const R=ADM.on?RALL:RALL.slice(0,1);   // 列車を1本ずつ選んで走るのは、管理者だけ
+  const RALL=[{n:'乗務員行路',sub:'四宮 → 御陵 → 浜大津 → 四宮(おすすめ)',k:'duty'},{n:'特別シナリオ',sub:'700形 団体列車など',k:'scn'},{n:'京津線 下り',sub:'御陵 → びわ湖浜大津',k:'down'},{n:'京津線 上り',sub:'びわ湖浜大津 → 御陵',k:'up'}];
+  const R=ADM.on?RALL:RALL.slice(0,1);   // 特別シナリオは、いまのところ管理者だけ   // 列車を1本ずつ選んで走るのは、管理者だけ
   const back='<br><button onclick="location.reload()">最初に戻る</button>',hm=t=>(t||'').slice(0,5);
   const q=new URLSearchParams(location.search),f=RALL.find(x=>x.k===q.get('r')&&(x.k==='down'||x.k==='up'));
   if(f){
@@ -1037,6 +1047,12 @@ function showMenu(d){
         msg(`<div style="font-size:3.2vh;margin-bottom:1vh">${dg.name}:行路を選んでください</div><div class="trl">`+ds.map((u,m)=>`<button onclick="pickDutyGo(${m})">${u.label}<br><small>${u.segs.map(s=>s.train.id).join(' → ')}</small></button>`).join('')+'</div>'+back);
         window.pickDutyGo=m=>{msg('');start(d,{...x,n:'乗務員行路 '+ds[m].label,duty:{...ds[m],dia:dg.name}})};
       };
+      return;
+    }
+    if(x.k==='scn'){
+      const sl=scnList();
+      msg('<div style="font-size:3.4vh;margin-bottom:1vh">特別シナリオを選んでください</div>'+sl.map((c,j)=>`<button onclick="pickScn(${j})">${c.name}<br><small>${c.sub||''}</small></button>`).join('')+back);
+      window.pickScn=j=>{msg('');start(d,{...x,n:'特別シナリオ '+sl[j].name,scn:sl[j]})};
       return;
     }
     if(x.k!=='down'&&x.k!=='up'){msg('');start(d,x);return}
@@ -1195,7 +1211,7 @@ function step(dt){
   if(!ADM.noATS&&!st.auto&&kmh>lim+10){st.auto=true;st.ats++;msg('ATS 速度超過!自動でブレーキがかかります');msgAfter(2500)}
   if(st.auto&&kmh<lim-3)st.auto=false;
   let pw=(st.br>0||st.eb||st.auto||st.brkStop||st.dwell>0||st.doorL||st.doorR||!st.doorDone)?0:st.pw;
-  let acc=pw/4*A_MAX*(st.v<V_KNEE?1:V_KNEE/st.v);
+  let acc=pw/4*A_MAX*VEH.acc*(st.v<V_KNEE?1:V_KNEE/st.v);
   acc-=9.81*gradeAt(st.s)/1000;
   if(st.v>0)acc-=0.015+0.0003*st.v;
   let nv=st.v+acc*dt;
@@ -1237,7 +1253,8 @@ function doorOpen(side){
 }
 function doorClose(){
   if(!(st.doorL||st.doorR))return;
-  if(st.openT<6){note('乗降中です(あと'+Math.ceil(6-st.openT)+'秒)');return}
+  const mo=(curSt()&&curSt().minOpen)||6;
+  if(st.openT<mo){note('乗降中です(あと'+Math.ceil(mo-st.openT)+'秒)');return}
   st.doorL=st.doorR=false;st.doorDone=true;note('ドアを閉めました');
 }
 function finishRun(){
@@ -1250,7 +1267,8 @@ function endLeg(){
     const g=legList[legNo+1],c=legList[legNo],cs=c.sig==='shunt',gs=g.sig==='shunt';
     const last=stns[stns.length-1],place=last?tn(last):'';
     let t,btn='運転台を切り替える',turn=true;
-    if(cs&&gs)t='折返し位置に停まりました。';
+    if(c.endMsg){t=c.endMsg;btn=c.endBtn||btn;turn=false}
+    else if(cs&&gs)t='折返し位置に停まりました。';
     else if(cs&&!gs){t='出庫が終わりました。発車の準備をします。';turn=false;btn='発車の準備をする'}
     else if(!cs&&gs){t='四宮に着きました。このまま入庫します。';btn='入庫に進む'}
     else t=place+'に到着しました。折り返しの準備をします。';              // 御陵・浜大津などの終点で、次の列車へ
@@ -1259,9 +1277,10 @@ function endLeg(){
 }
 function next(pass){
   st.idx++;
-  if(needDoors&&!pass&&st.idx<stns.length){st.dwell=0;st.doorDone=false;st.openT=0;st.errs=new Set()}else st.dwell=pass?2:6;
+  const lastSt=stns[st.idx-1];
+  if(needDoors&&!pass&&st.idx<stns.length&&!(lastSt&&lastSt.unt)){st.dwell=0;st.doorDone=false;st.openT=0;st.errs=new Set()}else st.dwell=pass?2:6;
   if(st.idx>=stns.length){
-    if(needDoors&&!pass){st.finalWait=true;st.doorDone=false;st.openT=0;st.errs=new Set();note(legNo<legList.length-1?'終着です。ドアを開けて、お客様の降車を待ちます':'終点です。ドアを開けて、お客様の降車を待ちます');return}
+    if(needDoors&&!pass&&!(lastSt&&lastSt.unt)){st.finalWait=true;st.doorDone=false;st.openT=0;st.errs=new Set();note(legNo<legList.length-1?'終着です。ドアを開けて、お客様の降車を待ちます':'終点です。ドアを開けて、お客様の降車を待ちます');return}
     endLeg();
   }else msgAfter(3500,()=>!st.done);
 }
@@ -2114,6 +2133,48 @@ window.admClock=()=>{const v=$('#aTm').value;if(!v)return;const a=v.split(':').m
 window.admWx=k=>{WX=k;envT=-1e9;const v=$('#ver');if(v){v.dataset.day=(DATE_O.getMonth()+1)+'月'+DATE_O.getDate()+'日 '+WXD[WX].lbl;v.dataset.snd=''}};
 window.admDate=()=>{const m=/^(\d{1,2})-(\d{1,2})$/.exec($('#aDt').value.trim());if(!m)return;DATE_O=new Date(new Date().getFullYear(),+m[1]-1,+m[2]);envT=-1e9;admWx(WX)};
 
+// ================= 特別シナリオ =================
+// 700形(701-702・2両)の団体列車: 浜大津 → 四宮③ → 四宮⑤ → 四宮① → 浜大津。各駅は運転停車(ドアは開けない)、四宮③だけお客様のトイレ休憩。
+// スジ(時刻)は keishin-scenarios.json で書き換えられる(同じ id のものは、中身をそちらで置き換える)。
+let SCNJ=null;
+const SCN_BUILTIN=[{
+  id:'700-dantai',name:'700形 団体列車(E0931・E1030)',sub:'2027.4.24 個人貸切列車イベント / 浜大津 → 四宮 → 入換(⑤) → 四宮① → 浜大津 / 701-702',
+  veh:'700',set:['701','702'],dia:'土休日',date:'2027-04-24',dest:'貸切',breakSec:40,marker:true,staff:'staff-700.jpg',
+  no1:'E0931',no2:'E1030',
+  up:[['浜大津',null,'09:19:30'],['上栄町','09:22:10','09:22:25'],['大谷','09:26:40','09:26:55'],['追分','09:29:10','09:29:25'],['四宮','09:30:20',null]],
+  down:[['四宮',null,'10:00:50'],['追分','10:02:40','10:02:55'],['大谷','10:05:00','10:05:15'],['上栄町','10:08:40','10:08:55'],['浜大津','10:11:00',null]]
+}];
+function scnList(){
+  const ov=(SCNJ&&SCNJ.scenarios)||[],base=SCN_BUILTIN.map(b=>({...b,...(ov.find(x=>x.id===b.id)||{})}));
+  return base.concat(ov.filter(x=>!SCN_BUILTIN.some(b=>b.id===x.id)&&x.up&&x.down));
+}
+function buildScenario(d0,main,scn){
+  const rt=d0.routes&&d0.routes[0],sh=d0.stations.find(x=>x.name==='四宮'),len=scn.veh==='700'?34:68;
+  const mkRun=(dir,rows,unt)=>({id:'団体',dir,type:'団体',rows,set:scn.set,veh:scn.veh,dia:scn.dia,unt,destLabel:scn.dest||'貸切',note:''});
+  const upRun=mkRun('up',scn.up,['上栄町','大谷','追分','四宮']),dnRun=mkRun('down',scn.down,['追分','大谷','上栄町','浜大津']);
+  upRun.id=scn.no1||'団体';dnRun.id=scn.no2||'団体';
+  const tno=scn.no1||('団体 '+scn.set.join('-')),tno2=scn.no2||tno;
+  // 1) 浜大津 → 四宮③
+  const A=mainLeg(d0,main,'up',upRun);A.trainNo=tno;A.staff=scn.staff;
+  const a4=A.stations.find(x=>sn(x.name)==='四宮');
+  if(a4&&a4.p0!=null)a4.tgt=a4.p0+len;   // ホームの東の端から、編成の長さだけ西に止める → 折り返すと、先頭が東の端に来て、入換の線路につながる
+  A.endMsg='四宮駅に到着しました(運転停車)。運転台を切り替えて、入換に進みます(四宮⑤へ)。入換信号を確認してください。';A.endBtn='入換に進む';
+  // 2) 四宮③ → 四宮⑤、3) 四宮⑤ → 四宮①(ホームの東の端から編成の長さだけ西)
+  const il=rt?shuntLegs(rt,'in'):[];
+  if(il.length<3||!sh)return [A];
+  const B=il[0];B.stations[B.stations.length-1].unt=true;B.veh=scn.veh;B.set=scn.set;B.cont=true;B.trainNo=tno;B.staff=scn.staff;
+  B.endMsg='四宮⑤に停まりました(折り返し)。運転台を切り替えて、四宮①へ向かいます。入換信号を確認してください。';B.endBtn='四宮①へ向かう';
+  const pAt=s0=>{let i=0;while(i<main.length-2&&main[i+1].s<s0)i++;const a=main[i],b=main[i+1],f=Math.max(0,Math.min(1,(s0-a.s)/((b.s-a.s)||1)));return [a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f]};
+  const l1=il[1],tp=pAt(sh.p1-len);let bi=0,bd=1e9;l1.pts.forEach((p,i)=>{const d=Math.hypot(p.x-tp[0],p.y-tp[1]);if(d<bd){bd=d;bi=i}});
+  const cp=l1.pts.slice(0,bi+1),Lc=cp[cp.length-1].s;
+  const C={...l1,pts:cp,stations:[{name:'四宮⑤',s:0,tgt:0},{name:'四宮①',s:Lc,tgt:Math.max(0,Lc-0.5),side:-1,minOpen:scn.breakSec||40}],slow:{from:Math.max(0,Lc-60),to:Lc+1,v:15},veh:scn.veh,set:scn.set,cont:true,trainNo:tno,staff:scn.staff,doorEnd:true};
+  C.endMsg='四宮①に到着しました。お客様の降車(トイレ休憩)が終わりました。運転台を切り替えて、浜大津へ向かいます。';C.endBtn='浜大津へ向かう';   // 四宮①で、お客様が降車(トイレ休憩)
+  // 4) 四宮① → 浜大津(各駅運転停車)
+  const hy=shin1(d0,main,rt);
+  const D=hy?hy.main:mainLeg(d0,main,'down',dnRun);D.run=dnRun;D.trainNo=tno2;D.staff=scn.staff;
+  return [A,B,C,D];
+}
+
 function tramTick(){
   if(!TRAMSIG.length)return;
   const clk=clockNow();
@@ -2242,13 +2303,28 @@ function applyRun(run,g){
     x.dep=r[2]!=null?tsec(r[2]):null;x.arrShown=r[1]!=null;
     x.arr=r[1]!=null?tsec(r[1]):(x.dep!=null?x.dep-DW:null);
   });
+  stns.forEach(x=>{if(run.unt)x.unt=run.unt.includes(sn(x.name))});   // 運転停車の駅(ドアを開けない)
   stns.forEach((x,i)=>{   // 途中の四宮は到着・発車の両方を持つ。到着が無ければ、基本の停車時間(御陵行1分/浜大津行30秒)で決める
     if(i>0&&i<stns.length-1&&sn(x.name)==='四宮'&&x.dep!=null&&!x.arrShown){x.arr=x.dep-(run.dir==='up'?60:30);x.arrShown=true}
   });
   const f=stns[0];clock0=(f.dep!=null?f.dep:(f.arr||clock0))-15;st.t=0;
 }
+let PAPER=false;
+window.staffZoom=()=>{
+  const g=legList[legNo]||{};if(!g.staff)return;
+  const el=document.createElement('div');el.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:97;background:#000d;display:flex;align-items:center;justify-content:center';
+  el.innerHTML='<img src="'+g.staff+'" style="max-height:94vh;max-width:94vw;background:#fff;border-radius:1vh">';
+  el.addEventListener('pointerdown',()=>el.remove());document.body.appendChild(el);
+};
 function buildTims(){
   const g=legList[legNo]||{},run=g.run;
+  // 600形・700形は、モニターではなく、スタフ台に紙のスタフを置く(タップで大きく見える)
+  PAPER=!!(g.staff&&(g.veh==='700'||(run&&run.veh==='700')));
+  if(PAPER){
+    $('#scr2').innerHTML='<img src="'+g.staff+'" onpointerdown="staffZoom()" style="height:100%;width:auto;max-width:100%;display:block;margin:0 auto;background:#fff;border-radius:.5vh" alt="スタフ">';
+    for(const k in tc)delete tc[k];
+    return;
+  }
   const names=stns.map((x,i)=>`<em style="left:${tX(i)}%;top:${i%2?'2.9vh':'0'}">${tn(x)}</em>`).join('');
   const mm=sec=>pad2(Math.floor(sec/60)%60)+(sec%60?`<sup>${pad2(sec%60)}</sup>`:'');
   const hm=sec=>Math.floor(sec/3600)%24+':'+pad2(Math.floor(sec/60)%60);
@@ -2264,16 +2340,17 @@ function buildTims(){
     return `<b class="tt" id="tt${i}" style="left:${tX(i)}%">${h}</b>`;
   }).join('');
   $('#scr2').innerHTML='<div class="th"><span>時刻</span><b id="tC"></b></div><div class="th"><span>列番</span><b id="tN"></b></div><div class="th"><span>行先</span><b id="tD"></b></div><div class="th"><span>区間</span><b id="tS"></b></div>'
-   +formSvg(run&&run.set)+`<div class="tm-st"><i></i>${names}<u id="tU"></u></div><div class="tm-tt">${times}</div>`
+   +formSvg((run&&run.set)||g.set)+`<div class="tm-st"><i></i>${names}<u id="tU"></u></div><div class="tm-tt">${times}</div>`
    +'<div class="tm-bt">'+['出庫情報','列番設定','時計設定','冷暖設定','案内設定','地点設定'].map(x=>`<span>${x}</span>`).join('')+'</div>';
   for(const k in tc)delete tc[k];
 }
 function updTims(){
+  if(PAPER)return;
   const t=stns[st.idx],clk=clockNow();
   let prev=stns[0];for(const x of stns)if(x.tgt<=st.s+1)prev=x;
   setT('tC',`${Math.floor(clk/3600)%24}時${pad2(Math.floor(clk/60)%60)}分`);
   const shn=legList[legNo]&&legList[legNo].sig==='shunt';   // 入換中は列番・行先・区間を出さない
-  setT('tN',shn?'':trainNo);setT('tD',shn?'':tn(stns[stns.length-1]));
+  setT('tN',shn?'':trainNo);setT('tD',shn?'':((legList[legNo]&&legList[legNo].run&&legList[legNo].run.destLabel)||tn(stns[stns.length-1])));
   setT('tS',shn?'':tn(prev)+(t?' → '+tn(t):''));
   const p=Math.round(tposS(st.s)*10)/10;if(tc.u!==p){tc.u=p;$('#tU').style.left=p+'%'}
   stns.forEach((x,i)=>{
@@ -2289,9 +2366,9 @@ function updPanels(){
   if(atSt){setT('pL','発車時刻');setT('pT',fmtHMS(cs.dep))}
   else{setT('pL','停車目標');setT('pT',t&&t.arr!=null?fmtHMS(t.arr):'--:--:--')}
   setT('pD',t?`${Math.max(0,Math.round(t.tgt-st.s))}m`:'--');
-  {const ls=stns[stns.length-1];const nm=ls?(sn(ls.name)==='御陵'&&legList[legNo]&&(legList[legNo].up||legList[legNo].shift)?'太秦天神川':dn(ls)):'';setT('pDst',nm+'行き')}
+  {const ls=stns[stns.length-1];const nm=ls?(sn(ls.name)==='御陵'&&legList[legNo]&&(legList[legNo].up||legList[legNo].shift)?'太秦天神川':dn(ls)):'';setT('pDst',(legList[legNo]&&legList[legNo].run&&legList[legNo].run.destLabel)||(nm+'行き'))}
   {const gg=gradeAt(st.s);setT('pG',Math.abs(gg)<0.05?'水平':(gg>0?'上':'下')+Math.abs(gg).toFixed(1)+'‰')}
-  setT('pB',(legList[legNo]&&legList[legNo].sig==='shunt'&&t&&/四宮[④⑤]|折返し/.test(t.name))?'運停':'停車');
+  setT('pB',((legList[legNo]&&legList[legNo].sig==='shunt'&&t&&/四宮[④⑤]|折返し/.test(t.name))||(t&&t.unt))?'運停':'停車');
   const wait=needDoors&&!st.doorDone,sd=cs&&cs.side?(cs.side<0?'左':'右')+'側':'';
   setT('pN',t?dn(t):'終点');
   setT('pS',wait?((st.doorL||st.doorR)?'乗降中 ドアを閉めて下さい':`${sd}のドアを開けて下さい`):(t&&t.side?(t.side<0?'左側':'右側'):''));

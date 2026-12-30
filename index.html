@@ -101,7 +101,7 @@ canvas{display:block}
 <div id="rot"><div class="ph"></div><div>スマホを横向きにすると<br>操作しやすくなります</div><button id="rotOk">このまま続ける</button></div>
 <div id="hud">
   <div id="warn"></div>
-  <div id="ver">版:700形の紙スタフ 12/30</div>
+  <div id="ver">版:行き先の表示 12/30</div>
   <div id="pS" class="ap" style="left:6vw;top:14.5vh"></div>
   <button id="pz">一時停止</button>
   <button id="sk" style="display:none">発車10秒前まで飛ぶ</button>
@@ -2162,12 +2162,12 @@ function buildScenario(d0,main,scn){
   // 2) 四宮③ → 四宮⑤、3) 四宮⑤ → 四宮①(ホームの東の端から編成の長さだけ西)
   const il=rt?shuntLegs(rt,'in'):[];
   if(il.length<3||!sh)return [A];
-  const B=il[0];B.stations[B.stations.length-1].unt=true;B.veh=scn.veh;B.set=scn.set;B.cont=true;B.trainNo=tno;B.staff=scn.staff;
+  const B=il[0];B.stations[B.stations.length-1].unt=true;B.dest=scn.dest||'貸切';B.veh=scn.veh;B.set=scn.set;B.cont=true;B.trainNo=tno;B.staff=scn.staff;
   B.endMsg='四宮⑤に停まりました(折り返し)。運転台を切り替えて、四宮①へ向かいます。入換信号を確認してください。';B.endBtn='四宮①へ向かう';
   const pAt=s0=>{let i=0;while(i<main.length-2&&main[i+1].s<s0)i++;const a=main[i],b=main[i+1],f=Math.max(0,Math.min(1,(s0-a.s)/((b.s-a.s)||1)));return [a.x+(b.x-a.x)*f,a.y+(b.y-a.y)*f]};
   const l1=il[1],tp=pAt(sh.p1-len);let bi=0,bd=1e9;l1.pts.forEach((p,i)=>{const d=Math.hypot(p.x-tp[0],p.y-tp[1]);if(d<bd){bd=d;bi=i}});
   const cp=l1.pts.slice(0,bi+1),Lc=cp[cp.length-1].s;
-  const C={...l1,pts:cp,stations:[{name:'四宮⑤',s:0,tgt:0},{name:'四宮①',s:Lc,tgt:Math.max(0,Lc-0.5),side:-1,minOpen:scn.breakSec||40}],slow:{from:Math.max(0,Lc-60),to:Lc+1,v:15},veh:scn.veh,set:scn.set,cont:true,trainNo:tno,staff:scn.staff,doorEnd:true};
+  const C={...l1,pts:cp,stations:[{name:'四宮⑤',s:0,tgt:0},{name:'四宮①',s:Lc,tgt:Math.max(0,Lc-0.5),side:-1,minOpen:scn.breakSec||40}],slow:{from:Math.max(0,Lc-60),to:Lc+1,v:15},veh:scn.veh,set:scn.set,cont:true,trainNo:tno,staff:scn.staff,doorEnd:true,dest:scn.dest||'貸切'};
   C.endMsg='四宮①に到着しました。お客様の降車(トイレ休憩)が終わりました。運転台を切り替えて、浜大津へ向かいます。';C.endBtn='浜大津へ向かう';   // 四宮①で、お客様が降車(トイレ休憩)
   // 4) 四宮① → 浜大津(各駅運転停車)
   const hy=shin1(d0,main,rt);
@@ -2350,7 +2350,7 @@ function updTims(){
   let prev=stns[0];for(const x of stns)if(x.tgt<=st.s+1)prev=x;
   setT('tC',`${Math.floor(clk/3600)%24}時${pad2(Math.floor(clk/60)%60)}分`);
   const shn=legList[legNo]&&legList[legNo].sig==='shunt';   // 入換中は列番・行先・区間を出さない
-  setT('tN',shn?'':trainNo);setT('tD',shn?'':((legList[legNo]&&legList[legNo].run&&legList[legNo].run.destLabel)||tn(stns[stns.length-1])));
+  setT('tN',shn?'':trainNo);setT('tD',shn?'':((legList[legNo]&&legList[legNo].run&&(legList[legNo].run.destLabel||(legList[legNo].run.type==='回送'?'回送':'')))||tn(stns[stns.length-1])));
   setT('tS',shn?'':tn(prev)+(t?' → '+tn(t):''));
   const p=Math.round(tposS(st.s)*10)/10;if(tc.u!==p){tc.u=p;$('#tU').style.left=p+'%'}
   stns.forEach((x,i)=>{
@@ -2366,7 +2366,14 @@ function updPanels(){
   if(atSt){setT('pL','発車時刻');setT('pT',fmtHMS(cs.dep))}
   else{setT('pL','停車目標');setT('pT',t&&t.arr!=null?fmtHMS(t.arr):'--:--:--')}
   setT('pD',t?`${Math.max(0,Math.round(t.tgt-st.s))}m`:'--');
-  {const ls=stns[stns.length-1];const nm=ls?(sn(ls.name)==='御陵'&&legList[legNo]&&(legList[legNo].up||legList[legNo].shift)?'太秦天神川':dn(ls)):'';setT('pDst',(legList[legNo]&&legList[legNo].run&&legList[legNo].run.destLabel)||(nm+'行き'))}
+  {// 「この電車は〇〇行き」: 回送(入換もふくむ)は「回送」だけ。団体は「貸切」。そのほかは、終着駅の名前(番線は書かない。御陵行きは御陵、四宮止まりは四宮)
+   const g=legList[legNo]||{},ls=stns[stns.length-1];
+   let lab;
+   if(g.sig==='shunt')lab=g.dest||'回送';
+   else if(g.run&&g.run.destLabel)lab=g.run.destLabel;
+   else if(g.run&&g.run.type==='回送')lab='回送';
+   else lab=(ls?tn(ls):'')+'行き';
+   setT('pDst',lab)}
   {const gg=gradeAt(st.s);setT('pG',Math.abs(gg)<0.05?'水平':(gg>0?'上':'下')+Math.abs(gg).toFixed(1)+'‰')}
   setT('pB',((legList[legNo]&&legList[legNo].sig==='shunt'&&t&&/四宮[④⑤]|折返し/.test(t.name))||(t&&t.unt))?'運停':'停車');
   const wait=needDoors&&!st.doorDone,sd=cs&&cs.side?(cs.side<0?'左':'右')+'側':'';
